@@ -4,7 +4,7 @@ import { buildIndex } from "../memory/format";
 import { DEFAULT_INDEX_LIMITS, GLOBAL_SCOPE, MEMORY_TYPES, SOURCES, type IndexLimits, type Memory } from "../memory/types";
 import { MemoryStore, StoreError, resolveScope, type StoredMemory } from "../store/memories";
 import { MEMORY_MODES, effectiveMode, getPreferences, setPreferences, type MemoryMode } from "../store/preferences";
-import { DESCRIPTIONS, RECALL_NOTE, SCOPE_RULE } from "./descriptions";
+import { DESCRIPTIONS, GET_INDEX_SCOPE_RULE, RECALL_NOTE, SCOPE_RULE } from "./descriptions";
 import { CONSOLIDATE_GUIDE, modeHeader, serverInstructions } from "./guidance";
 
 export const SERVER_NAME = "claude-memory";
@@ -130,7 +130,7 @@ export async function createMemoryServer(opts: MemoryServerOptions): Promise<Mcp
       title: "Get memory index",
       description: DESCRIPTIONS.get_index,
       inputSchema: z.object({
-        scope: scopeSchema.optional().describe(`Current project scope. ${SCOPE_RULE}`),
+        scope: scopeSchema.optional().describe(`Optional project scope. ${GET_INDEX_SCOPE_RULE}`),
         environment: environmentSchema,
       }),
       annotations: { readOnlyHint: true },

@@ -54,6 +54,16 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background
 a{color:var(--accent)}
 nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem}
 nav form button{margin:0;padding:.35rem .8rem;width:auto}
+nav.top{justify-content:flex-start;gap:1.1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:.6rem}
+nav.top a{text-decoration:none;font-weight:600;color:var(--muted)}
+nav.top a[aria-current=page]{color:var(--fg)}
+nav.top form{margin-left:auto}
+select,input[type=file]{width:100%;padding:.55rem .6rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
+select option{color:#1d2330}
+.modes label.mode{align-items:flex-start;margin:.6rem 0}
+.modes input{margin-top:.35rem}
+button.small{margin:0;padding:.25rem .6rem;width:auto;font-size:.85rem}
+td ul{margin:.2rem 0;padding-left:1.1rem}
 `;
 
 /** Headers for every HTML page. `frame-ancestors`/X-Frame-Options forbid framing. */
@@ -89,6 +99,14 @@ ${body.html}
 </main>
 </body>
 </html>`;
+}
+
+/** Navigation shown on every signed-in page. */
+export function appNav(csrf: string, current: "edit" | "settings" | "account"): Raw {
+  const link = (href: string, key: typeof current, label: string) =>
+    html`<a href="${href}"${current === key ? raw(' aria-current="page"') : ""}>${label}</a>`;
+  return html`<nav class="top">${link("/edit", "edit", "線上編輯")}${link("/settings", "settings", "設定")}${link("/account", "account", "帳號")}
+<form method="post" action="/logout">${csrfField(csrf)}<button type="submit" class="alt">登出</button></form></nav>`;
 }
 
 export function csrfField(token: string): Raw {

@@ -7,6 +7,9 @@
  *   /auth/{github,google}/callback    upstream redirect target
  *   /authorize                        MCP OAuth authorization: sign in, then consent, then completeAuthorization
  *   /account                          minimal account page (linked methods, password, admin invites/users)
+ *   /edit, /edit/static/*             online editor (src/web/edit.ts; static files are Workers assets)
+ *   /settings, /settings/import       memory mode, per-scope overrides, zip export / import (src/web/settings.ts)
+ *   /api/fs/*, /api/export.zip, /api/import   file API of the editor (src/web/api.ts)
  *   /health, /assets/style.css
  */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
@@ -41,7 +44,9 @@ import {
   verifyPassword,
   verifyToken,
 } from "./crypto";
-import { CSS, csrfField, html, message, type Raw } from "./html";
+import { handleApi } from "./api";
+import { editPage, serveSplitAsset, STATIC_PREFIX } from "./edit";
+import { CSS, appNav, csrfField, html, message, type Raw } from "./html";
 import {
   ConfigError,
   LOGIN_STATE_COOKIE,
@@ -62,6 +67,7 @@ import {
   startSession,
   type CurrentSession,
 } from "./http";
+import { getSettings, postImport, postSettings } from "./settings";
 import { UpstreamError, authorizeUrl, fetchProfile, isConfigured, type UpstreamProvider } from "./upstream";
 
 /** The scope we grant to MCP clients (one scope: full access to the user's own memory). */
@@ -502,8 +508,8 @@ async function accountPage(
     html`<tr><td>${PROVIDER_LABEL[i.provider]}</td><td>${i.display ?? i.email ?? i.provider_subject}</td><td>${i.created_at.slice(0, 10)}</td></tr>`;
 
   const body = html`
-<nav><h1>帳號</h1>
-<form method="post" action="/logout">${csrfField(csrf)}<button type="submit" class="alt">登出</button></form></nav>
+${appNav(csrf, "account")}
+<h1>帳號</h1>
 ${message({ error: o.error, ok: o.ok })}
 <div class="card">
   <p><strong>${s.user.display_name ?? s.user.email ?? s.user.id}</strong> ${admin ? html`<span class="muted">(管理員)</span>` : ""}</p>
@@ -642,7 +648,19 @@ export async function handleWeb(request: Request, env: Env): Promise<Response> {
 
 async function route(request: Request, env: Env, path: string, m: string): Promise<Response> {
   {
-    if (path === "/" && m === "GET") return redirect((await currentSession(request, env)) ? "/account" : "/login");
+    if (path === "/" && m === "GET") return redirect((await currentSession(request, env)) ? "/edit" : "/login");
+    if (path === "/edit" || path === "/edit/") {
+      if (m !== "GET" && m !== "HEAD") return notAllowed();
+      const s = await currentSession(request, env);
+      return s ? editPage(request, s) : redirect("/login?next=/edit");
+    }
+    if (path.startsWith(STATIC_PREFIX) && (m === "GET" || m === "HEAD")) {
+      const r = await serveSplitAsset(request, env, path);
+      if (r) return r;
+    }
+    if (path === "/api/export.zip" || path === "/api/import" || path.startsWith("/api/fs/")) return handleApi(request, env, path, m);
+    if (path === "/settings") return m === "POST" ? postSettings(request, env, await formOf(request)) : m === "GET" ? getSettings(request, env) : notAllowed();
+    if (path === "/settings/import" && m === "POST") return postImport(request, env);
     if (path === "/login") return m === "POST" ? postLogin(request, env) : m === "GET" ? getLogin(request, env) : notAllowed();
     if (path === "/signup") return m === "POST" ? postSignup(request, env) : m === "GET" ? getSignup(request, env) : notAllowed();
     if (path === "/logout" && m === "POST") return postLogout(request, env);

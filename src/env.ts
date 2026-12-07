@@ -6,6 +6,8 @@ export interface Env {
   OAUTH_KV: KVNamespace;
   /** Set by OAuthProvider before our default handler runs. */
   OAUTH_PROVIDER?: OAuthHelpers;
+  /** Workers static assets (public/, built by scripts/build-edit.mjs): the online editor. */
+  ASSETS?: Fetcher;
 
   /**
    * Canonical URL of the MCP endpoint (RFC 9728 `resource`, token audience), e.g.

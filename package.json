@@ -6,13 +6,19 @@
     "dev": "wrangler dev --port 8787 --local-upstream localhost:8787",
     "test": "vitest run",
     "test:worker": "vitest run --config vitest.worker.config.ts",
-    "test:e2e": "node --test --test-concurrency=1 test/e2e/run.mjs test/e2e/auth.mjs",
-    "typecheck": "tsc --noEmit",
-    "db:migrate:local": "wrangler d1 migrations apply DB --local"
+    "test:e2e": "node --test --test-concurrency=1 test/e2e/run.mjs test/e2e/auth.mjs test/e2e/edit.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p editor",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "build:edit": "node scripts/build-edit.mjs",
+    "pretest:worker": "npm run build:edit",
+    "pretest:e2e": "npm run build:edit"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261205.1",
     "@modelcontextprotocol/client": "2.4.0",
+    "@types/vscode": "1.90.0",
+    "code-oss": "1.149.0",
+    "esbuild": "0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.1"
@@ -21,6 +27,7 @@
     "@cloudflare/workers-oauth-provider": "^1.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "agents": "^0.35.0",
+    "fflate": "0.8.2",
     "zod": "^4.6.7"
   }
 }

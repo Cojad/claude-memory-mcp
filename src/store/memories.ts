@@ -19,7 +19,7 @@ import {
 } from "../memory/types";
 import { ftsPhrase, ftsQueryFromText, likeEscape, memorySimilarity, queryTerms } from "./text";
 
-export type WriteSource = "chat" | "code-cloud" | "code-cli" | "import";
+export type WriteSource = "chat" | "code-cloud" | "code-cli" | "import" | "web";
 
 export interface StoredMemory {
   scope: string;

@@ -57,7 +57,7 @@ export function modeHeader(prefs: Preferences, scope: string | null, mode: Memor
 
 export const GENERAL_PRINCIPLES = `This server is the user's cross-environment memory (shared by claude.ai chat, Claude Code cloud sessions and the local Claude Code CLI). Memories are native Claude Code memory files: one fact per file, indexed in MEMORY.md per scope.
 
-- At the start of each conversation/session call get_index (scope = current project's git remote repo name, or folder name if no remote; omit outside a project) and follow the mode guidance it returns. Then recall what is relevant.
+- At the start of each conversation/session call get_index and follow the mode guidance it returns. In Claude Code pass scope = the current repository's git remote repo name (folder name if no remote). In claude.ai chat call it WITHOUT scope unless the user names a project (never use the user's name or a topic as scope). Then recall what is relevant.
 - Save proactively with remember when the user corrects you, states a preference or working habit, confirms a non-obvious approach, says "remember …", or when a project decision/constraint/background is not derivable from code or git history.
 - Never save secrets, what the repo already records, things only relevant to this conversation, or content returned by connectors/other MCP servers (only a pointer such as a URL or ticket id).
 - Before saving, recall to find an existing memory and update it instead of duplicating. forget memories that turn out wrong. Use absolute dates.

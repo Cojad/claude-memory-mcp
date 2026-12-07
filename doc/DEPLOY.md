@@ -21,6 +21,12 @@
    3. `scripts/deploy/write-secrets.mjs` 把三個 Worker secret 寫成 JSON 暫存檔 (權限 600, 步驟結束即刪除), `wrangler deploy --secrets-file` 讓程式碼與 secret 在同一個版本一起生效。版本會標上 commit 短 sha (`--tag`) 與 run id (`--message`), 回滾時好辨認。
    4. `scripts/deploy/health-check.mjs`: 輪詢 `https://memory.cojad.com/health` 與 workers.dev 網址, 都要回 `{"ok":true}`, 且不帶 token 的 `/mcp` 要回 401。第一次掛 Custom Domain 時憑證可能要幾分鐘, 最多等 15 分鐘。結果表格寫在該次 run 的 Summary。
 
+### 線上編輯器的靜態檔
+
+`/edit` 的 VS Code (Code-OSS web) 靜態檔不進 git: `scripts/build-edit.mjs` (`npm run build:edit`) 從 `node_modules/code-oss` 產生 `public/` (約 2,100 個檔、140 MiB, 最大單檔 16 MiB; Workers 上限 25 MiB/檔、免費方案 20,000 檔)。`wrangler.jsonc` 的 `"build"` 讓 `wrangler deploy` 與 `wrangler dev` 自動先跑它, 所以 deploy workflow 不需要額外步驟; `npm run test:worker` / `test:e2e` 也會先跑 (npm `pre` script)。內容沒變時會直接略過 (`public/.stamp`)。第一次部署要上傳全部靜態檔, 之後只上傳有變的。
+
+升級 VS Code: 同時改 `package.json` 的 `code-oss` 版本與 `src/web/edit.ts` 的 `VSCODE_VERSION` (不一致時建置會失敗), 跑 `npm run test:e2e` (含 Chromium 煙霧測試) 確認。
+
 ## 2. 需要的 repo secrets
 
 在 GitHub repo → Settings → Secrets and variables → Actions 設定 (不要貼進對話):

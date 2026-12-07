@@ -11,6 +11,19 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
 
+  // Online editor (/edit): Code-OSS web workbench + our extension as static assets, built into
+  // public/ (gitignored) by scripts/build-edit.mjs. wrangler runs the build before `dev` and
+  // `deploy`. Assets are only served under /edit/static/ (no other files exist); every other
+  // path, and anything not found, goes to the Worker. html_handling none: no implicit
+  // index.html / trailing-slash redirects.
+  "build": { "command": "node scripts/build-edit.mjs" },
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none"
+  },
+
   "d1_databases": [
     {
       "binding": "DB",

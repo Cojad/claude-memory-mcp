@@ -1,0 +1,39 @@
+{
+  "name": "claude-memory-fs",
+  "displayName": "Claude 記憶",
+  "description": "Memory files of memory.cojad.com as a workspace folder (memory:/), with version history.",
+  "publisher": "claude-memory",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "browser": "./dist/extension.js",
+  "activationEvents": ["onFileSystem:memory", "onFileSystem:memory-version"],
+  "capabilities": {
+    "virtualWorkspaces": true,
+    "untrustedWorkspaces": { "supported": true }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "memory.showHistory", "title": "Show History", "category": "Memory", "icon": "$(history)" },
+      { "command": "memory.restoreVersion", "title": "Restore Version", "category": "Memory", "icon": "$(discard)" },
+      { "command": "memory.refresh", "title": "Refresh", "category": "Memory", "icon": "$(refresh)" },
+      { "command": "memory.exportZip", "title": "Export (zip)", "category": "Memory" },
+      { "command": "memory.openSettings", "title": "Open Settings Page", "category": "Memory" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "memory.showHistory", "when": "resourceScheme == memory && resourceFilename != MEMORY.md", "group": "navigation@90" },
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory-version", "group": "navigation@90" }
+      ],
+      "explorer/context": [
+        { "command": "memory.showHistory", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "7_history@1" },
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "7_history@2" }
+      ],
+      "commandPalette": [
+        { "command": "memory.showHistory", "when": "resourceScheme == memory || resourceScheme == memory-version" },
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory || resourceScheme == memory-version" }
+      ]
+    }
+  }
+}

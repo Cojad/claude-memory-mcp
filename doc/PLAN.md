@@ -200,6 +200,12 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 
 不論哪個做法, 另提供 **zip 匯出 / 匯入**: 匯出的 `projects/<scope>/` 可以直接放進本機 `~/.claude/projects/<proj>/memory/`。
 
+**實作結果 (第 4 階段, 2026-12-07)**: 採用自架 VS Code web, 沒有退到備案。
+- 靜態檔來源: npm 套件 `code-oss` (釘選版本, 見 `package.json` 與 `src/web/edit.ts` 的 `VSCODE_VERSION`), 內容是 GitHub Actions 從 `microsoft/vscode` 原始碼用官方 `gulp vscode-web-ci` 建置的 Code-OSS (MIT), 有 npm provenance。**不用** Microsoft 產品版 (vscode.dev、`@vscode/test-web` 下載的那種, 受 Microsoft 產品授權)。授權檔放在 `editor/licenses/`, 隨靜態檔一起提供。
+- 建置: `scripts/build-edit.mjs` 產生 `public/` (不進 git): 只取需要的部分、主程式用 esbuild 壓縮、仍超過 Workers 單檔 25 MiB 上限的檔案切成多段, 由 Worker 串流接回 (`serveSplitAsset`)。`wrangler.jsonc` 的 `build.command` 讓 `wrangler dev` / `wrangler deploy` 自動先建置。
+- 擴充: `editor/extension/` (`memory:/` FileSystemProvider、驗證錯誤顯示在通知與「問題」面板、`Memory: Show History` / `Memory: Restore Version`、MEMORY.md 唯讀、新檔案先以範本草稿存在瀏覽器, 通過驗證才寫入)。檔案 API: `src/web/api.ts`, 檔案系統邏輯: `src/store/fs.ts`。
+- 限制: webview 需要每個 webview 一個獨立子網域, 所以 **Markdown 預覽與其他 webview 不能用**; 全文搜尋面板與 Ctrl+P 檔名搜尋需要 proposed API (search provider), 尚未實作。
+
 ## 6. 本機記憶分工 (使用者自選, 隨時可改)
 
 存在 `preferences`, 可在網頁 `/settings` 或對 Claude 說 (Claude 呼叫 `set_preferences`) 修改。`get_index` 與 server instructions 會依模式告訴 Claude 該怎麼做。
@@ -230,8 +236,8 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 1. **骨架**: Worker + D1 schema/migration + 檔案格式 parser/產生器 + 秘密偵測 + MCP 工具 (只在 `wrangler dev` 用固定測試使用者, 不驗證身分), 測試全過。
 2. **帳號與登入**: workers-oauth-provider、登入頁、帳號密碼、Google、GitHub、帳號綁定、允許清單/邀請碼、網頁 session。需要使用者先完成第 9 節的申請。
 3. **部署**: GitHub Actions (測試 → D1 migrations → deploy → 健康檢查)、`memory.cojad.com` Custom Domain、repo secrets。
-4. **線上 VS Code**: `/api/fs/*`、自架 VS Code web + 檔案系統擴充、版本紀錄與還原、zip 匯出匯入。
-5. **偏好設定**: `/settings` 頁、分工模式、`get_preferences` / `set_preferences`。
+4. **線上 VS Code**: `/api/fs/*`、自架 VS Code web + 檔案系統擴充、版本紀錄與還原、zip 匯出匯入。(已完成, 見第 5 節「實作結果」)
+5. **偏好設定**: `/settings` 頁、分工模式、`get_preferences` / `set_preferences`。(已完成: `/settings` 也提供 zip 匯出匯入; 登入後的頁面都有 線上編輯 / 設定 / 帳號 導覽, `/` 登入後轉到 `/edit`)
 6. **接上三個環境 + 自動載入**: claude.ai connector、新的雲端 session、一台本機 CLI, 各做一次 remember/recall 確認互通; 做 3.1 的 SessionStart hook plugin 並在三個環境實測自動載入; 協助使用者更新 claude.ai 個人偏好 (草稿見下)。
 7. **匯入初始記憶**: `doc/reference.md` 第 3 節的使用者偏好; 用 `import_memory_files` 匯入使用者各台電腦的本機記憶 (依所選模式)。
 8. **後續 (選做)**: 兩步驟驗證 (TOTP)、忘記密碼 email、GitHub 鏡像備份、本機與雲端雙向同步腳本。

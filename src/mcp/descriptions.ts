@@ -5,6 +5,13 @@ export const SCOPE_RULE =
   'scope: "global" for cross-project facts (user preferences, working style); otherwise the current project\'s git remote ' +
   'repo name (e.g. git@github.com:acme/foo.git → "foo"), or the folder name if there is no remote. Same name in every environment.';
 
+/** get_index's scope: observed in claude.ai chat that Claude passed the user's name as scope. */
+export const GET_INDEX_SCOPE_RULE =
+  "Pass scope ONLY when working inside a specific project: in Claude Code, the current repository (git remote repo name, " +
+  "or folder name if there is no remote); in claude.ai chat, only when the user explicitly names a project or the chat is " +
+  "inside a claude.ai Project about one. Otherwise — including most claude.ai chats — call get_index WITHOUT scope (global " +
+  "memories only). A scope is never the user's name, a person, a topic or the conversation title.";
+
 export const ENVIRONMENT_RULE =
   "chat = claude.ai chat, code-cloud = Claude Code cloud session, code-cli = Claude Code CLI on the user's own machine.";
 
@@ -17,7 +24,7 @@ export const DESCRIPTIONS = {
     "Call this FIRST at the start of every conversation or session, before other work.",
     "Returns how to use memory in this environment (the user's local/cloud memory mode) and the memory index: global/MEMORY.md plus projects/<scope>/MEMORY.md, one line per memory (`- [Title](name.md) — description`).",
     "Then use recall to read the memories relevant to the task.",
-    `${SCOPE_RULE} Omit scope when not working in a project.`,
+    GET_INDEX_SCOPE_RULE,
     `environment: ${ENVIRONMENT_RULE}`,
   ].join("\n"),
 
