@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// SessionStart hook for the memory-autoload plugin (Claude Memory).
+// SessionStart hook for the cojad-cloud-memory plugin (Claude Memory).
 //
 // Reads the hook input (JSON on stdin), works out the memory scope for the session's cwd
 // (git remote "origin" repo name -> git top-level folder name -> cwd folder name) and the

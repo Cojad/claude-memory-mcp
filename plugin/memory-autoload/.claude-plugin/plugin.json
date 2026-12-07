@@ -1,8 +1,0 @@
-{
-  "name": "memory-autoload",
-  "description": "Auto-load cross-environment Claude Memory: a SessionStart hook tells Claude the current project's memory scope and to call get_index of the Claude Memory MCP server first. Plus /memory-autoload:consolidate and /memory-autoload:import-local.",
-  "version": "0.1.0",
-  "author": { "name": "Cojad" },
-  "repository": "https://github.com/Cojad/claude-memory-mcp",
-  "keywords": ["memory", "mcp", "session-start"]
-}

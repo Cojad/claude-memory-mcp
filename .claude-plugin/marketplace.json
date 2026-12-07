@@ -4,9 +4,9 @@
   "owner": { "name": "Cojad" },
   "plugins": [
     {
-      "name": "memory-autoload",
-      "source": "./plugin/memory-autoload",
-      "description": "Auto-load Claude Memory: SessionStart hook gives the session's scope and asks Claude to call get_index first; /memory-autoload:consolidate, /memory-autoload:import-local"
+      "name": "cojad-cloud-memory",
+      "source": "./plugin/cojad-cloud-memory",
+      "description": "Auto-load Claude Memory: SessionStart hook gives the session's scope and asks Claude to call get_index first; /cojad-cloud-memory:consolidate, /cojad-cloud-memory:import-local"
     }
   ]
 }
