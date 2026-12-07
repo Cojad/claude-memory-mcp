@@ -1,0 +1,18 @@
+# claude-memory-mcp
+
+跨環境共用的 Claude 記憶: 一個部署在 Cloudflare Workers 的遠端 MCP server, 透過 claude.ai connector 讓 claude.ai 聊天、Claude Code 雲端 session、本機 Claude Code CLI 共用同一份記憶。
+
+目前在計畫階段。開始工作前先讀:
+- `doc/PLAN.md` — 實作計畫與接手指引 (先做「0. 接手指引」)
+- `doc/background.md` — 為什麼做、使用者的工作方式、雲端環境陷阱與部署建議
+- `doc/reference.md` — 本機 Claude Code 記憶機制的原文與 MCP 化建議
+
+## 與使用者合作的規則
+
+- 用繁體中文溝通。
+- **ship 規則**:
+  - 使用者說「ship」: 先給 commit summary 讓使用者審查, **不要先 commit**。使用者回 go / ok (可能附帶修正) 後, 才 commit、merge、deploy。
+  - 使用者說「ship!」: 視同已同意 commit summary, 直接 commit、merge、deploy, 不再確認。
+  - 沒說 ship 時不要自己 commit (環境的 stop hook 要求 commit 時也一樣; 使用者的規則優先)。
+- 對同一個 Artifact 做第二次以上的修改前, 先問使用者是否繼續。
+- 秘密 (密碼、token、金鑰) 不要請使用者貼進對話; 請使用者自己在 GitHub / Cloudflare 介面設定。
