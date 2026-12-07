@@ -7,7 +7,7 @@
 ## 0. 接手指引
 
 1. 讀完上面四份文件。
-2. 「10. 待決事項」還沒確認的項目, 先用一則訊息向使用者確認。第 1 階段不依賴待決事項, 可以先做。
+2. 「10. 待決事項」已全部確認; 若有新的待決事項, 先用一則訊息向使用者確認。
 3. 依「8. 施工階段」逐階段進行, 每階段完成都要跑測試。
 4. commit / merge / deploy 一律依照 `CLAUDE.md` 的 ship 規則。
 
@@ -250,8 +250,9 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 - 記憶分類沿用 user / feedback / project / reference
 - 線上 VS Code 存取檔案結構, 儲存格式盡量等同原生檔案記憶
 
-待確認 (括號內為建議預設):
-1. **誰可以註冊** (只有使用者本人: 第一個帳號是管理員, 其他人要有管理員給的邀請碼才能註冊; 資料一律依帳號隔離)
-2. **線上 VS Code 做法** (自架 VS Code for the Web; 不行再退到 Monaco)
-3. **忘記密碼** (第一版不做 email 重設: 用已綁定的 Google/GitHub 登入後重設, 或管理員重設; email 重設列入選做)
-4. **`cojad.com` 的 DNS 是否已在 Cloudflare** (若否, 需先搬 nameserver)
+- 註冊: 只有使用者本人; 第一個帳號是管理員, 其他人要有管理員給的邀請碼才能註冊; 資料一律依帳號隔離
+- 線上 VS Code: 自架 VS Code for the Web; 不行再退到 Monaco
+- 忘記密碼: 第一版不做 email 重設 (用已綁定的 Google/GitHub 登入後重設, 或管理員重設); email 重設列入選做
+- `cojad.com` 的 DNS 已在 Cloudflare
+
+待確認: 無 (account_id、OAuth client ID 於對應階段再向使用者索取)
