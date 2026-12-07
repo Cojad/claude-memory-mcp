@@ -2,66 +2,21 @@
 // End-to-end test: real `wrangler dev` (local workerd + local D1 with migrations applied)
 // driven by the official MCP client SDK over Streamable HTTP.
 //
-//   npm run test:e2e
+//   npm run test:e2e   (runs this file and test/e2e/auth.mjs)
 //
-// Run 1: DEV_AUTH=1 → full MCP flow as the fixed dev user.
-// Run 2: DEV_AUTH=0 → /mcp must answer 401, /health still works.
+// DEV_AUTH=1 on 127.0.0.1 → full MCP flow as the fixed dev user, without OAuth.
+// The OAuth / login flows and the production-host checks are in auth.mjs.
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { TEST_SESSION_SECRET, migrate, startWrangler, stop, workDir } from "./lib.mjs";
 
-const ROOT = new URL("../..", import.meta.url).pathname;
-const WRANGLER = join(ROOT, "node_modules/.bin/wrangler");
-const work = mkdtempSync(join(tmpdir(), "cmm-e2e-"));
+const work = workDir();
 const persist = join(work, "state");
-
-function envFile(name, devAuth) {
-  const p = join(work, name);
-  writeFileSync(p, `DEV_AUTH=${devAuth}\n`);
-  return p;
-}
-
-async function startWrangler(port, devAuth) {
-  const proc = spawn(
-    WRANGLER,
-    ["dev", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", persist, "--env-file", envFile(`.env.${port}`, devAuth),
-      "--show-interactive-dev-session=false", "--log-level", "warn"],
-    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } },
-  );
-  let log = "";
-  proc.stdout.on("data", (d) => (log += d));
-  proc.stderr.on("data", (d) => (log += d));
-  const base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i++) {
-    if (proc.exitCode !== null) throw new Error(`wrangler dev exited:\n${log}`);
-    try {
-      const r = await fetch(`${base}/health`);
-      if (r.ok) return { proc, base, log: () => log };
-    } catch {}
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  proc.kill("SIGTERM");
-  throw new Error(`wrangler dev did not start:\n${log}`);
-}
-
-async function stop(w) {
-  if (!w || w.proc.exitCode !== null) return;
-  const done = new Promise((r) => w.proc.once("exit", r));
-  w.proc.kill("SIGTERM");
-  await Promise.race([done, new Promise((r) => setTimeout(r, 5000))]);
-  if (w.proc.exitCode === null) w.proc.kill("SIGKILL");
-}
-
-execFileSync(WRANGLER, ["d1", "migrations", "apply", "DB", "--local", "--persist-to", persist], {
-  cwd: ROOT,
-  stdio: "pipe",
-  env: { ...process.env, CI: "1" },
-});
+migrate(persist);
 
 describe("e2e: wrangler dev with DEV_AUTH=1", () => {
   let w;
@@ -72,13 +27,18 @@ describe("e2e: wrangler dev with DEV_AUTH=1", () => {
   };
 
   before(async () => {
-    w = await startWrangler(8911, 1);
+    w = await startWrangler({
+      port: 8911,
+      persist,
+      vars: { DEV_AUTH: 1, MCP_RESOURCE: "http://127.0.0.1:8911/mcp", SESSION_SECRET: TEST_SESSION_SECRET },
+    });
     client = new Client({ name: "e2e", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${w.base}/mcp`)));
   });
   after(async () => {
     await client?.close().catch(() => {});
     await stop(w);
+    rmSync(work, { recursive: true, force: true });
   });
 
   it("GET /health", async () => {
@@ -244,27 +204,5 @@ describe("e2e: wrangler dev with DEV_AUTH=1", () => {
   it("consolidate-memory prompt", async () => {
     const p = await client.getPrompt({ name: "consolidate-memory", arguments: { scope: "e2e-proj" } });
     assert.match(p.messages[0].content.text, /consolidate tool with scope "e2e-proj"/);
-  });
-});
-
-describe("e2e: wrangler dev without DEV_AUTH", () => {
-  let w;
-  before(async () => {
-    w = await startWrangler(8912, 0);
-  });
-  after(async () => {
-    await stop(w);
-    rmSync(work, { recursive: true, force: true });
-  });
-
-  it("/mcp returns 401, /health works", async () => {
-    const r = await fetch(`${w.base}/mcp`, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    });
-    assert.equal(r.status, 401);
-    assert.match(r.headers.get("www-authenticate") ?? "", /Bearer/);
-    assert.equal((await fetch(`${w.base}/health`)).status, 200);
   });
 });

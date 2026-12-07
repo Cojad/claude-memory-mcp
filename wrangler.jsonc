@@ -6,16 +6,18 @@
   // Must not be newer than the bundled workerd (wrangler 4.171 / workerd 1.20261203).
   "compatibility_date": "2026-12-03",
   // agents/mcp/server (createMcpHandler) uses AsyncLocalStorage.
-  "compatibility_flags": ["nodejs_compat"],
+  // global_fetch_strictly_public: required by workers-oauth-provider for Client ID Metadata
+  // Documents (SSRF protection; Claude Code uses CIMD).
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "observability": { "enabled": true },
 
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "claude-memory",
-      // Placeholder. Create the real database in stage 3 (`wrangler d1 create claude-memory`,
-      // run from GitHub Actions or locally by the user) and put its id here.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // No database_id on purpose: remote wrangler commands look the database up by name, and
+      // the deploy workflow (scripts/deploy/ensure-resources.mjs) creates it if missing and
+      // writes the real id into its own copy of this file. Local dev/tests don't need an id.
       "migrations_dir": "migrations"
     }
   ],
@@ -23,11 +25,26 @@
   // The MCP endpoint is served by the stateless createMcpHandler from agents/mcp/server
   // (MCP SDK v2), so no Durable Object binding is needed. McpAgent is deprecated.
 
-  // Stage 2: add the KV namespace required by @cloudflare/workers-oauth-provider:
-  // "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<created in stage 3>" }],
-  // and "vars": { "MCP_RESOURCE": "https://memory.cojad.com/mcp" }.
+  // KV namespace required by @cloudflare/workers-oauth-provider (OAuth clients, grants, tokens).
+  // No id on purpose: the deploy workflow resolves/creates the real namespace and writes its
+  // id at deploy time. Local dev/tests don't need one.
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
 
-  // Routes / custom domain (memory.cojad.com) are configured in stage 3.
+  // Custom domain (the cojad.com zone is in the same account). Deploying from CI overwrites
+  // an existing DNS record for this hostname. workers_dev must be explicit: with routes set,
+  // wrangler would otherwise turn workers.dev off.
+  "routes": [{ "pattern": "memory.cojad.com", "custom_domain": true }],
+  "workers_dev": true,
 
-  "vars": {}
+  // Non-secret settings. Secrets (GH_OAUTH_CLIENT_SECRET, GOOGLE_OAUTH_CLIENT_SECRET,
+  // SESSION_SECRET) are set with `wrangler secret put` by the deploy workflow; local values
+  // go in .dev.vars (see .dev.vars.example), which also overrides MCP_RESOURCE for localhost.
+  "vars": {
+    // Canonical MCP endpoint: OAuth resource / token audience; its origin is the issuer.
+    "MCP_RESOURCE": "https://memory.cojad.com/mcp",
+    "GITHUB_CLIENT_ID": "Ov23lil7JWnC0ZLznlYg",
+    "GOOGLE_CLIENT_ID": "1034944724929-fqeirdrt79eb19ugjmi35987us8jmpo0.apps.googleusercontent.com",
+    // First GitHub sign-in with this login (case-insensitive) becomes admin while no admin exists.
+    "ADMIN_GITHUB_LOGIN": "Cojad"
+  }
 }

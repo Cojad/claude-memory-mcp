@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  # Reused by deploy.yml so that a deploy only happens after the same tests pass.
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: Worker integration tests (local D1)
+        run: npm run test:worker
+      - name: End-to-end tests (wrangler dev + MCP client)
+        run: npm run test:e2e

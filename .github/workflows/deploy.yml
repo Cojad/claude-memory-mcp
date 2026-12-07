@@ -1,0 +1,80 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: 2f488add83e3dd56ffbce9b14fdd7582
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  # Fails within seconds (in parallel with the tests) if a required repo secret is missing.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check required repo secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+        run: |
+          missing=()
+          for name in CLOUDFLARE_API_TOKEN GH_OAUTH_CLIENT_SECRET GOOGLE_OAUTH_CLIENT_SECRET SESSION_SECRET; do
+            if [ -z "${!name}" ]; then missing+=("$name"); fi
+          done
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing repo secrets: ${missing[*]}. Set them in GitHub: Settings > Secrets and variables > Actions (see doc/DEPLOY.md)."
+            exit 1
+          fi
+          echo "All required repo secrets are set."
+
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: [preflight, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One deploy at a time; a newer push waits for the running deploy instead of cancelling it.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Resolve D1 / KV resources (find or create, write ids into the workspace config)
+        run: node scripts/deploy/ensure-resources.mjs wrangler.jsonc
+
+      - name: Apply D1 migrations
+        run: npx wrangler d1 migrations apply DB --remote
+
+      - name: Deploy Worker with secrets
+        env:
+          GH_OAUTH_CLIENT_SECRET: ${{ secrets.GH_OAUTH_CLIENT_SECRET }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+        run: |
+          secrets_file="$RUNNER_TEMP/worker-secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          node scripts/deploy/write-secrets.mjs "$secrets_file"
+          npx wrangler deploy \
+            --secrets-file "$secrets_file" \
+            --tag "${GITHUB_SHA::7}" \
+            --message "deploy ${GITHUB_SHA::7} (run ${GITHUB_RUN_ID})"
+
+      - name: Health check (custom domain + workers.dev)
+        run: node scripts/deploy/health-check.mjs

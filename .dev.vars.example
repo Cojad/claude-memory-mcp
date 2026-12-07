@@ -1,4 +1,14 @@
-# Copy to .dev.vars (gitignored) for local development only.
-# DEV_AUTH=1 makes /mcp serve a fixed dev user without authentication.
-# Never set this in production.
+# Copy to .dev.vars (gitignored) for local development only. Never use these values in production.
+
+# Serve the MCP endpoint on localhost (npm run dev → http://localhost:8787).
+MCP_RESOURCE=http://localhost:8787/mcp
+
+# DEV_AUTH=1 makes /mcp serve a fixed dev user without a token, but only for requests
+# to localhost / 127.0.0.1 without an Authorization header. Never set this in production.
 DEV_AUTH=1
+
+# Dummy secrets for local development (production values are Worker secrets set by the
+# deploy workflow from GitHub repo secrets). GitHub/Google login will not work with these.
+SESSION_SECRET=dev-only-session-secret-0123456789abcdef0123456789abcdef
+GH_OAUTH_CLIENT_SECRET=dev-dummy-github-secret
+GOOGLE_OAUTH_CLIENT_SECRET=dev-dummy-google-secret

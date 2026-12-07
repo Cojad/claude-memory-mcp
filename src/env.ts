@@ -1,6 +1,44 @@
+import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
+
 export interface Env {
   DB: D1Database;
-  /** "1" only in local development (.dev.vars). Serves /mcp as a fixed dev user. */
+  /** KV namespace required by @cloudflare/workers-oauth-provider (clients, grants, tokens). */
+  OAUTH_KV: KVNamespace;
+  /** Set by OAuthProvider before our default handler runs. */
+  OAUTH_PROVIDER?: OAuthHelpers;
+
+  /**
+   * Canonical URL of the MCP endpoint (RFC 9728 `resource`, token audience), e.g.
+   * "https://memory.cojad.com/mcp". Its origin is also the public origin of the web
+   * pages and the OAuth issuer. Local dev / e2e override it with http://localhost:<port>/mcp.
+   */
+  MCP_RESOURCE: string;
+
+  // --- vars (non-secret)
+  GITHUB_CLIENT_ID: string;
+  GOOGLE_CLIENT_ID: string;
+  /** GitHub login that becomes admin on first sign-in while no admin exists. */
+  ADMIN_GITHUB_LOGIN?: string;
+
+  // --- secrets (wrangler secret put, from GitHub repo secrets at deploy time)
+  GH_OAUTH_CLIENT_SECRET?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
+  /** HMAC key for session / CSRF / state cookies and remembered consent. >= 32 chars. */
+  SESSION_SECRET?: string;
+
+  /**
+   * "1" only in local development (.dev.vars). Serves /mcp without a token as a fixed
+   * dev user — honoured only when the request hostname is localhost / 127.0.0.1.
+   */
   DEV_AUTH?: string;
-  // Stage 2: OAUTH_KV: KVNamespace; OAUTH_PROVIDER: OAuthHelpers; MCP_RESOURCE: string; SESSION_SECRET: string
+
+  /**
+   * Test-only overrides of the upstream provider endpoints, used by the e2e fake
+   * provider. Never set in production; ignored unless they point at a loopback host.
+   */
+  GITHUB_AUTHORIZE_URL?: string;
+  GITHUB_TOKEN_URL?: string;
+  GITHUB_API_URL?: string;
+  GOOGLE_AUTHORIZE_URL?: string;
+  GOOGLE_TOKEN_URL?: string;
 }
