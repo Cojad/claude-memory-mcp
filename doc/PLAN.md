@@ -102,7 +102,7 @@ metadata:
 - 關聯用 `[[name]]` (原生語法); 指到不存在的記憶不算錯。
 - `modified` 由 server 寫入 (原生 Claude Code 也會寫這個欄位)。
 
-**`MEMORY.md`** 由 server 在每次寫入後重新產生, 格式同原生: `- [Title](name.md) — description`。在編輯器中為唯讀, 避免索引與檔案不一致。超過 200 行時在檔尾加一行「其餘請用 recall 搜尋」。
+**`MEMORY.md`** 由 server 在每次寫入後重新產生, 格式同原生: `- [Title](name.md) — description`。在編輯器中為唯讀, 避免索引與檔案不一致。索引大小上限與原生相同: **200 行以內、約 25KB 以內、每行約 150 字元以內** (來源: `consolidate-memory` skill, 見 doc/reference.md 第 4 節)。產生時 `description` 過長就截斷; 超過上限時依 type 與更新時間取捨, 在檔尾加一行「其餘 N 條請用 recall 搜尋」, 並在 `get_index` 回應中提示可執行整理 (4.5)。`get_index` 一次回傳 global + 一個 scope 兩份索引, 合計也要守住上限。
 
 **驗證** (MCP 寫入與 VS Code 存檔共用同一套): frontmatter 格式、必填欄位、檔名規則、秘密偵測 (4.3)。不通過就拒絕存檔, 在 VS Code 中顯示錯誤訊息。
 
@@ -150,6 +150,7 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 | `list_scopes()` | 列出已有的 scope | 讓 Claude 選對 scope |
 | `get_preferences()` / `set_preferences(...)` | 讀取 / 修改分工模式等設定 | 使用者在對話中說「改成只用雲端記憶」時用 |
 | `import_memory_files(scope, files[])` | 匯入本機記憶資料夾的檔案 (原生格式) | 本機 CLI 讀取 `~/.claude/projects/<proj>/memory/*.md` 後呼叫; 逐檔驗證, 回報衝突 |
+| `consolidate(scope)` | 回傳該 scope 的整理指引與材料 (索引、每個檔案的摘要、疑似重複、久未更新的項目), Claude 依指引用 remember / forget 整理 | 見 4.5; 另以 MCP **prompt** `consolidate-memory` 提供同樣流程, 支援 prompt 的 client 可直接選用 |
 
 `environment` / `source`: `chat` / `code-cloud` / `code-cli`, 由 Claude 依自身環境帶入。
 
@@ -169,6 +170,21 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 - 已知格式: `AKIA`/`ASIA` + 16 碼、`ghp_`/`gho_`/`github_pat_`、`sk-`、`sk-ant-`、`xox[abp]-`、`-----BEGIN ... PRIVATE KEY-----`、JWT、`npm_` 等
 - 關鍵字後接值: `password|passwd|secret|token|api[_-]?key` 後接 `:`/`=` 和非空白字串
 - 高熵長字串: 連續 32 字元以上且 entropy 偏高 (放行純 40 位 hex 的 commit hash 等, 門檻用測試資料調整)
+
+### 4.5 記憶整理 (consolidate)
+
+改編自原生的 `consolidate-memory` skill (原文見 doc/reference.md 第 4 節)。原 skill 依賴 system prompt 的 auto-memory 段落 (目錄、檔案格式、分類), MCP 版要把這些換成工具說明與 server 規則, 自成一體:
+
+1. **盤點**: server 算好材料 — 索引、每個檔案的 description 與更新日期、FTS 找出的疑似重複組、超過 N 天未更新的 `project` 記憶、內容過短的檔案。
+2. **整理** (Claude 做判斷, 用 remember / forget 執行):
+   - 區分長期與有時效: 偏好、工作方式、關係、固定流程要保留並寫得更精準; 特定專案、期限、一次性任務若已過期或完成, 就退役, 或把長期有用的心得併進長期記憶。
+   - 合併重疊: 同一個人、專案、偏好只留一個檔案 (保留內容較完整的那個名稱), `related` 指向被合併者的要更新。
+   - 相對時間改成絕對日期。
+   - 刪掉容易再查到的: 只是重述行事曆、文件、connector 內容的就刪; 保留難以重新推得的 (使用者說過的偏好、決定背後的原因、什麼事找誰)。
+3. **索引**: `MEMORY.md` 由 server 自動產生, 守住 200 行 / 25KB / 每行 150 字元。
+4. 最後回報: 改了幾個檔案、改了什麼。
+
+觸發: 使用者要求時; `get_index` 發現索引超過上限或疑似重複過多時提示; 選做: 每月排程提醒。整理前的版本都在 `file_versions`, 可以還原。
 
 ## 5. 線上 VS Code
 
@@ -206,6 +222,7 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 - 檔案 API: 讀寫、驗證失敗回錯誤、`MEMORY.md` 唯讀、使用者之間資料隔離
 - 登入: 帳號密碼註冊/登入/錯誤次數限制、Google 與 GitHub callback (用假的 provider 回應測)、未登入被拒、非允許帳號被拒
 - 分工模式: 切換後 `get_index` 的說明正確
+- 索引上限: 大量記憶時 `MEMORY.md` 與 `get_index` 守住 200 行 / 25KB / 每行 150 字元; `consolidate` 回傳疑似重複與過期項目
 - 線上 VS Code: Playwright 開 `/edit`, 開檔、存檔、驗證錯誤顯示
 
 ## 8. 施工階段

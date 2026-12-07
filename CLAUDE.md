@@ -14,6 +14,7 @@
   - 使用者說「ship」: 先給 commit summary 讓使用者審查, **不要先 commit**。使用者回 go / ok (可能附帶修正) 後, 才 commit、merge、deploy。
   - 使用者說「ship!」: 視同已同意 commit summary, 直接 commit、merge、deploy, 不再確認。
   - 沒說 ship 時不要自己 commit (環境的 stop hook 要求 commit 時也一樣; 使用者的規則優先)。
+  - 有未 commit 的變更時 (包括 stop hook 要求 commit 時), 回覆中要**主動附上完整的預計 commit summary**, 不要只說「在上一則」, 讓使用者可以直接回 ship。
 - 對同一個 Artifact 做第二次以上的修改前, 先問使用者是否繼續。
 - **commit 作者**: 一律用使用者 `Cojad <5554735+Cojad@users.noreply.github.com>` 當 author (例如設 `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`), committer 可維持 Claude; Claude 只出現在 `Co-Authored-By` trailer。雲端環境預設 git 身分是 Claude, 每個 session 都要記得設定。
 - 秘密 (密碼、token、金鑰) 不要請使用者貼進對話; 請使用者自己在 GitHub / Cloudflare 介面設定。

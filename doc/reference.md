@@ -79,3 +79,50 @@ Before saving, check for an existing file that already covers it. Update that fi
 - **ship 流程** (feedback): 「ship」= 先給 commit summary 審查, 使用者說 go / ok (可能附修正) 後才 commit、merge、deploy; 「ship!」= 視同同意 commit summary, 直接 commit、merge、deploy。沒說 ship 時不要自己 commit。
   - Why: 使用者要在 commit 前審查 commit summary (2026-12-07 曾因先 commit 而被提醒)。
 - **Artifact 修改** (feedback): 對同一個 Artifact 做第二次或更多修改前, 先問使用者是否繼續。
+
+## 4. 原生 `consolidate-memory` skill (原文)
+
+> 來源: 使用者本機 Claude (Cowork) 的 skills-plugin 資料夾中的 `skills/consolidate-memory/SKILL.md` (2026-12-07 提供)。整個資料夾只有這一個檔案, 沒有附帶 script。
+
+````markdown
+---
+name: "consolidate-memory"
+description: "Reflective pass over your memory files — merge duplicates, fix stale facts, prune the index."
+---
+
+# Memory Consolidation
+
+You're doing a reflective pass over what you've learned about this user and their work. The goal: a future session should be able to orient quickly — who they work with, what they're focused on, how they like things done — without re-asking.
+
+Your system prompt's auto-memory section defines the directory, file format, and memory types. Follow it.
+
+## Phase 1 — Take stock
+
+- List the memory directory and read the index (`MEMORY.md`)
+- Skim each topic file. Note which ones overlap, which look stale, which are thin.
+
+## Phase 2 — Consolidate
+
+**Separate the durable from the dated.** Preferences, working style, key relationships, and recurring workflows are durable — keep and sharpen them. Specific projects, deadlines, and one-off tasks are dated — if the date has passed or the work is done, retire the file or fold the lasting takeaway (e.g. "user prefers X format for launch docs") into a durable one.
+
+**Merge overlaps.** If two files describe the same person, project, or preference, combine into one and keep the richer file's path.
+
+**Fix time references.** Convert "next week", "this quarter", "by Friday" to absolute dates so they stay readable later.
+
+**Drop what's easy to re-find.** If a memory just restates something you could pull from the user's calendar, docs, or connected tools on demand, cut it. Keep what's hard to re-derive: stated preferences, context behind a decision, who to go to for what.
+
+## Phase 3 — Tidy the index
+
+Update `MEMORY.md` so it stays under 200 lines and ~25KB. One line per entry, under ~150 chars: `- [Title](file.md) — one-line hook`.
+
+- Remove pointers to retired memories
+- Shorten any line carrying detail that belongs in the topic file
+- Add anything newly important
+
+Finish with a short summary: how many files you touched and what changed.
+````
+
+對 MCP 設計的意義:
+- **它依賴第 2 節的 Memory 說明**: 裡面寫「依照 system prompt 的 auto-memory 段落」, 所以交給 agent 時要一起給; MCP 版則把這些規則放進工具說明 (PLAN 4.5)。
+- **索引有大小上限**: 200 行、約 25KB、每行約 150 字元。MCP 版 `MEMORY.md` 與 `get_index` 回傳內容要遵守, 避免開場載入塞爆 context (PLAN 第 3 節)。
+- 整理流程做成 MCP 的 `consolidate` 工具與 `consolidate-memory` prompt, 可定期執行 (PLAN 4.5)。
