@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "claude-memory-mcp",
+  "account_id": "2f488add83e3dd56ffbce9b14fdd7582",
+  "main": "src/index.ts",
+  // Must not be newer than the bundled workerd (wrangler 4.171 / workerd 1.20261203).
+  "compatibility_date": "2026-12-03",
+  // agents/mcp/server (createMcpHandler) uses AsyncLocalStorage.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "claude-memory",
+      // Placeholder. Create the real database in stage 3 (`wrangler d1 create claude-memory`,
+      // run from GitHub Actions or locally by the user) and put its id here.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // The MCP endpoint is served by the stateless createMcpHandler from agents/mcp/server
+  // (MCP SDK v2), so no Durable Object binding is needed. McpAgent is deprecated.
+
+  // Stage 2: add the KV namespace required by @cloudflare/workers-oauth-provider:
+  // "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "<created in stage 3>" }],
+  // and "vars": { "MCP_RESOURCE": "https://memory.cojad.com/mcp" }.
+
+  // Routes / custom domain (memory.cojad.com) are configured in stage 3.
+
+  "vars": {}
+}

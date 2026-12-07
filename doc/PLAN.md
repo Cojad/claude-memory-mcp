@@ -44,7 +44,7 @@
                                          D1 (SQLite + FTS5)
 ```
 
-- **MCP**: Cloudflare `agents` SDK 的 `McpAgent` (或官方 `@modelcontextprotocol/sdk`), 實作時查最新文件, 以能配合 `@cloudflare/workers-oauth-provider` 為準。
+- **MCP**: Cloudflare `agents` SDK 的 `createMcpHandler` (stateless, MCP SDK v2 `@modelcontextprotocol/server`), 每個請求依使用者建一個 `McpServer`; 不用 Durable Object (`McpAgent` 在 agents 0.35 已標為 deprecated, 2026-12-07 第 1 階段確認)。
 - **授權伺服器**: `workers-oauth-provider` 負責 MCP client 需要的 OAuth 2.1 (Dynamic Client Registration、PKCE、token)。在它的 `/authorize` 步驟顯示我們自己的登入頁, 使用者用任一方式登入後完成授權。
 - **登入方式** (三選一, 同一個帳號可綁定多種):
   - **帳號密碼**: email + 密碼, 用 WebCrypto PBKDF2-SHA256 雜湊 (Workers 上限約 10 萬次迭代, 實作時確認) + 每帳號隨機 salt; 登入失敗次數限制。
@@ -271,5 +271,11 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 - 線上 VS Code: 自架 VS Code for the Web; 不行再退到 Monaco
 - 忘記密碼: 第一版不做 email 重設 (用已綁定的 Google/GitHub 登入後重設, 或管理員重設); email 重設列入選做
 - `cojad.com` 的 DNS 已在 Cloudflare
+
+已提供的非秘密設定 (第 2、3 階段寫進 `wrangler.jsonc` 的 `vars`):
+- Cloudflare account_id: `2f488add83e3dd56ffbce9b14fdd7582`
+- GitHub OAuth Client ID: `Ov23lil7JWnC0ZLznlYg`
+- Google OAuth Client ID: `1034944724929-fqeirdrt79eb19ugjmi35987us8jmpo0.apps.googleusercontent.com`
+- repo secret `CLOUDFLARE_API_TOKEN` 已由使用者設定 (2026-12-07)
 
 待確認: 無 (account_id、OAuth client ID 於對應階段再向使用者索取)

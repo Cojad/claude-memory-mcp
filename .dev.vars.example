@@ -1,0 +1,4 @@
+# Copy to .dev.vars (gitignored) for local development only.
+# DEV_AUTH=1 makes /mcp serve a fixed dev user without authentication.
+# Never set this in production.
+DEV_AUTH=1
