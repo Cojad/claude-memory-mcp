@@ -2,10 +2,18 @@
 
 跨環境共用的 Claude 記憶: 一個部署在 Cloudflare Workers 的遠端 MCP server, 透過 claude.ai connector 讓 claude.ai 聊天、Claude Code 雲端 session、本機 Claude Code CLI 共用同一份記憶。
 
-目前在計畫階段。開始工作前先讀:
-- `doc/PLAN.md` — 實作計畫與接手指引 (先做「0. 接手指引」)
-- `doc/background.md` — 為什麼做、使用者的工作方式、雲端環境陷阱與部署建議
-- `doc/reference.md` — 本機 Claude Code 記憶機制的原文與 MCP 化建議
+已上線: `https://memory.cojad.com` (推到 `main` 由 GitHub Actions 自動部署)。PLAN 第 1–6 階段已完成; 剩本機 CLI 實測、第 7 階段 (匯入初始記憶、更新 claude.ai 個人偏好) 與第 8 階段選做項目。
+
+開始工作前先讀:
+- `README.md` — 功能、使用方式、已知限制
+- `doc/PLAN.md` — 實作計畫、設計決定與施工階段 (先做「0. 接手指引」)
+- `doc/DEVELOPMENT.md` — 架構、目錄結構、本機開發與測試、修改時注意事項
+- `doc/DEPLOY.md` — 部署、回滾、備份, 以及在雲端 session 查 Actions 結果的方法
+- `doc/PLUGIN.md` — 自動載入 plugin `cojad-cloud-memory`
+- `doc/background.md` — 為什麼做、使用者的工作方式、雲端環境陷阱
+- `doc/reference.md` — 本機 Claude Code 記憶機制原文與 MCP 化建議
+
+這個專案本身也接了 Claude Memory connector: 開工時呼叫 `get_index` (scope `claude-memory-mcp`)。
 
 ## 與使用者合作的規則
 

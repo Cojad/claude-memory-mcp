@@ -1,0 +1,205 @@
+# Cojad Cloud Memory
+
+讓 **Claude Code 雲端環境**、本機 Claude Code CLI 與 claude.ai 聊天共用同一份「Claude 記憶」的遠端 MCP server。
+
+- 服務網址: `https://memory.cojad.com` (MCP endpoint: `/mcp`)
+- 記憶以原生 Claude Code 記憶檔的格式儲存, 可以在線上 VS Code 直接瀏覽與編輯
+
+## 1. 為什麼做這個
+
+**Claude Code 雲端環境沒有記憶。** 每建一個雲端環境 (session), Claude 對你的個人偏好都是一張白紙:
+
+- 官方能用來客製化的, 只有 claude.ai 設定裡「Instructions for Claude」(個人偏好) 那一小段文字。
+- 雲端環境直接拔掉了整個 memory 系統: 即使在同一個雲端環境裡, 除了 repo 的 `CLAUDE.md` 之外沒有任何記憶機制可用, session 學到的東西結束就消失。
+- 其他記憶也各自被關在自己的地方, 彼此不相通:
+
+| 記憶 | 實際能用的範圍 |
+|---|---|
+| Claude Code 自動記憶 (`~/.claude/projects/<proj>/memory/`) | 只存在單一電腦; 雲端環境沒有 |
+| claude.ai 聊天記憶 | 只在聊天與 Cowork, 不進 Claude Code |
+| `~/.claude/CLAUDE.md` | 只在那台電腦 |
+| repo 的 `CLAUDE.md` | 跟著 repo 走, 但只適合放專案規則, 不是個人記憶 |
+| claude.ai 個人偏好 | 雲端環境看得到, 但只有一小段文字, Claude 也不能自己寫入 |
+
+**解法**: 自架一個遠端 MCP server, 加成 claude.ai 的自訂 connector。connector 會自動帶進每一個雲端環境, 本機 CLI 也能連, 於是三個地方讀寫的是同一份記憶; Claude 學到你的偏好時自己存, 下次在任何環境開工時自己讀。
+
+更完整的調查與背景見 [`doc/background.md`](doc/background.md)。
+
+## 2. 功能
+
+### 2.1 原生格式的記憶檔
+
+每條記憶是一個帶 frontmatter 的 `.md` 檔, 和本機 Claude Code 的自動記憶格式相同; 每個範圍 (scope) 有一份自動產生的 `MEMORY.md` 索引。
+
+```
+/
+├── global/                      ← 跨專案的記憶 (個人偏好、工作習慣)
+│   ├── MEMORY.md                ← 索引 (自動產生, 唯讀)
+│   └── ship-flow.md
+└── projects/
+    └── claude-memory-mcp/       ← 一個專案一個資料夾 (scope = git remote 的 repo 名稱)
+        ├── MEMORY.md
+        └── deploy-via-actions.md
+```
+
+```markdown
+---
+name: ship-flow
+description: 「ship」先給 commit summary 審查；「ship!」直接 commit/merge/deploy
+modified: 2026-12-07T22:38:17Z
+metadata:
+  type: feedback
+---
+
+使用者說「ship」時, 先給 commit summary 審查, 不要先 commit ...
+
+**Why:** 使用者要在 commit 前審查 commit summary (2026-12-07)。
+**How to apply:** 任何 repo 的 commit / merge / deploy 前先確認使用者有沒有說 ship。
+
+相關: [[artifact-edit-confirm]]
+```
+
+- 分類: `user` (你是誰、偏好) / `feedback` (Claude 該怎麼做事) / `project` (程式碼看不出來的專案決定) / `reference` (外部資源的指標)。`feedback`、`project` 必須寫 Why 與 How to apply。
+- `projects/<scope>/` 可以整包放回本機 `~/.claude/projects/<proj>/memory/` 直接使用; 本機記憶也能匯入。
+
+### 2.2 MCP 工具
+
+| 工具 | 用途 |
+|---|---|
+| `get_index` | 開工時先呼叫: 回傳記憶模式說明 + global 與目前專案的 `MEMORY.md` |
+| `recall` | 全文搜尋 (支援中文) 或依名稱讀取完整記憶 |
+| `remember` | 新增或更新一條記憶; 會提示可能重複的記憶 |
+| `forget` | 刪除 (可從版本紀錄還原) |
+| `list_scopes` | 列出已有的 scope |
+| `get_preferences` / `set_preferences` | 讀取 / 切換本機記憶分工模式 |
+| `import_memory_files` | 匯入本機記憶資料夾的檔案 |
+| `consolidate` | 整理某個 scope: 找出重複、過期、太短的記憶 |
+| prompt `consolidate-memory` | 同上, 給支援 MCP prompt 的 client |
+
+「什麼時候要存、什麼絕對不能存」的規則寫在工具說明裡, 每個環境的 Claude 都看得到: 你糾正 Claude、說出偏好、確認某個不明顯的做法、說「記住…」時存; 秘密、repo 已經記錄的事、只跟這次對話有關的事不存。
+
+### 2.3 自動載入
+
+本機 Claude Code 會依目前 repo 自動把 `MEMORY.md` 放進 context; MCP 沒有這種推送機制, 所以用三層補上:
+
+1. **server instructions**: 連線時把記憶模式與 `global/MEMORY.md` 放進 Claude 的 system prompt。
+2. **`cojad-cloud-memory` plugin**: Claude Code 每次開 session 時, 依 git remote 算出目前專案的 scope, 提示 Claude 先呼叫 `get_index`。
+3. **工具說明與個人偏好**: 再寫一次「開工先呼叫 get_index」, 給 claude.ai 聊天這類不跑 hook 的環境。
+
+### 2.4 本機記憶分工模式
+
+本機 CLI 同時有自己的自動記憶, 可以選擇兩套怎麼分工 (在 `/settings` 或對 Claude 說都能改, 也能依專案個別設定):
+
+| 模式 | 本機 CLI 的做法 |
+|---|---|
+| `split` (預設) | 跨環境有用的存雲端; 只跟這台電腦有關的 (本機路徑、工具設定) 存本機 |
+| `mcp_only` | 全部存雲端; 請自己在本機設 `"autoMemoryEnabled": false` 關掉本機自動記憶 |
+| `local_first` | 照原本方式存本機; 只有你的偏好或明確要求時才存雲端 |
+
+雲端環境與 claude.ai 聊天沒有本機記憶, 一律存雲端。
+
+### 2.5 安全與資料保護
+
+- **拒收秘密**: 所有寫入 (MCP、線上編輯器、匯入) 都會檢查; 偵測到 token (GitHub、AWS、Anthropic、OpenAI、Slack、Stripe、Google、npm)、私鑰、JWT、網址內的帳密、`password=…` 這類寫法或高亂度長字串就拒絕寫入。commit hash、UUID 不會被誤擋。
+- **版本紀錄**: 每次修改都保留舊版本, 刪除是軟刪除, 都能還原。
+- **索引上限**: `MEMORY.md` 遵守原生上限 (200 行、約 25KB、每行約 150 字元), 超出時提示執行整理。
+- **帳號**: 帳號密碼、GitHub、Google 三種登入, 可綁定在同一個帳號; 邀請制註冊; 不依 email 自動合併帳號; 每個帳號的資料互相隔離。
+
+## 3. 線上 VS Code (`/edit`)
+
+登入後打開 `https://memory.cojad.com/edit`, 就是一個真正的 VS Code 工作台 (開源版 Code-OSS 1.149.0, MIT 授權, 繁體中文介面), 左側檔案樹就是你的記憶資料夾。
+
+- **編輯與存檔**: 存檔時會驗證格式與秘密; 驗證失敗會跳出錯誤通知, 也列在「問題」面板; 存檔成功後顯示伺服器存下的標準格式。
+- **新增**: 新檔先以範本草稿開啟, 通過驗證才寫進伺服器。新增 `projects/` 底下的資料夾 = 新增一個專案 scope。
+- **改名**: 改記憶的檔名時, frontmatter 的 `name` 與其他記憶裡指向它的 `[[連結]]` 會一起更新。專案資料夾也能改名。
+- **刪除**: 軟刪除, 可從版本紀錄還原。
+- **`MEMORY.md` 唯讀**: 由伺服器自動產生 (分頁上有鎖頭)。
+
+### 命令
+
+按 `Ctrl+Shift+P` (macOS: `Cmd+Shift+P`) 開啟命令選擇區, 輸入 `Memory`:
+
+| 命令 | 作用 |
+|---|---|
+| `Memory: Show History` | 列出目前檔案的版本, 選一個與目前內容並排比對 (diff) |
+| `Memory: Restore Version` | 把目前檔案還原成選定的版本 (還原本身也會留下新版本) |
+| `Memory: Refresh` | 重新讀取伺服器上的檔案樹與內容 (在別的環境改過記憶時使用) |
+| `Memory: Export (zip)` | 下載整個記憶樹的 zip (原生目錄結構) |
+| `Memory: Open Settings Page` | 開啟 `/settings` |
+
+## 4. 開始使用
+
+### claude.ai 聊天
+
+1. claude.ai → Settings → Connectors → **Add custom connector**: 名稱 `claude-memory`, URL `https://memory.cojad.com/mcp`, 登入並同意授權。
+2. (建議) 在 claude.ai 個人偏好加上:
+   ```
+   你可以使用 claude-memory connector 作為跨環境記憶:
+   - 開始工作時先呼叫 get_index (在 Claude Code 中 scope 用目前 repo 名稱; 聊天中沒提到專案就不帶 scope), 並照它回傳的分工模式做。
+   - 我糾正你、說出偏好、確認不明顯的做法、或說「記住」時, 用 remember 存起來。
+   - 絕對不要存密碼、token 等秘密。
+   ```
+
+### Claude Code 雲端環境
+
+1. 上面的 connector 會自動帶進每個雲端環境, 不用另外設定。
+2. 安裝自動載入 plugin: https://claude.ai/customize/plugins → **Add → Add marketplace** → `Cojad/claude-memory-mcp` (依畫面連接 GitHub 並授權 Claude GitHub App) → 加入 **`cojad-cloud-memory`**, 建議開啟自動同步。
+3. 開新的雲端 session, Claude 一開始就會呼叫 `get_index`。
+
+### 本機 Claude Code CLI
+
+1. 每台電腦執行一次, 然後在 Claude Code 裡用 `/mcp` 完成登入授權:
+   ```bash
+   claude mcp add --transport http --scope user claude-memory https://memory.cojad.com/mcp
+   ```
+2. plugin: 以 claude.ai 帳號登入 Claude Code (v2.1.273 以上) 時, 上面加到帳號的 plugin 會自動同步。hook 用 Node.js 執行, Windows 需要安裝 Node.js。
+3. 在 `/settings` 選擇本機記憶分工模式。
+4. 匯入既有的本機記憶: 在專案裡執行 `/cojad-cloud-memory:import-local`, 或在 `/settings` 上傳 zip。
+
+### 網頁
+
+| 頁面 | 用途 |
+|---|---|
+| `/login` | 登入 (帳號密碼 / GitHub / Google) |
+| `/edit` | 線上 VS Code |
+| `/settings` | 本機記憶分工模式 (全域與各專案)、zip 匯出匯入 |
+| `/account` | 綁定登入方式、設定或重設密碼; 管理員可產生邀請碼 (7 天有效、單次使用)、查看使用者 |
+
+忘記密碼: 用已綁定的 GitHub / Google 登入, 到 `/account` 設定新密碼。
+
+## 5. Plugin 指令
+
+| 指令 | 作用 |
+|---|---|
+| `/cojad-cloud-memory:consolidate [scope]` | 整理該 scope 的記憶: 合併重複、更新過期內容、刪掉容易再查到的 |
+| `/cojad-cloud-memory:import-local [scope]` | 把本機 `~/.claude/projects/<project>/memory/*.md` 匯入雲端 (僅本機 CLI) |
+
+安裝、驗證、更新方式見 [`doc/PLUGIN.md`](doc/PLUGIN.md)。
+
+## 6. 已知限制
+
+- **claude.ai 聊天不執行 plugin hook**: 聊天端靠工具說明與個人偏好讓 Claude 自己呼叫 `get_index`。
+- **MCP 改不了本機設定**: 選 `mcp_only` 時要自己關掉本機自動記憶。
+- **本機 hook 需要 Node.js**: 沒有時只會出現一次錯誤提示, session 照常, 只是不會自動載入。
+- **線上 VS Code**:
+  - 沒有 Markdown 預覽 (webview 需要獨立子網域)。
+  - 沒有全文搜尋與 `Ctrl+P` 搜檔名 (需要 VS Code 的實驗性 API)。
+  - 第一次載入約 25 MB (之後由瀏覽器快取)。
+  - 依賴第三方建置: Code-OSS 來自個人開發者 (YieldRay) 發布的 npm 套件 `code-oss`; 已驗證建置來源並固定版本, 但仍是信任該建置管線。
+- **尚未實測**: 本機 CLI 與 plugin 在 Windows 上的實際運作。
+- **回滾不還原資料表**: 回滾 Worker 版本不會撤銷已套用的 D1 migration。
+
+## 7. 文件
+
+| 文件 | 內容 |
+|---|---|
+| [`doc/PLAN.md`](doc/PLAN.md) | 實作計畫、設計決定與施工階段 |
+| [`doc/background.md`](doc/background.md) | 為什麼做、官方記憶機制調查、雲端環境的陷阱 |
+| [`doc/reference.md`](doc/reference.md) | 本機 Claude Code 記憶機制原文、consolidate-memory skill |
+| [`doc/DEVELOPMENT.md`](doc/DEVELOPMENT.md) | 架構與本機開發 |
+| [`doc/DEPLOY.md`](doc/DEPLOY.md) | 部署、回滾、備份 |
+| [`doc/PLUGIN.md`](doc/PLUGIN.md) | 自動載入 plugin |
+
+## 8. 授權
+
+本 repo 為私人專案, 未採用開源授權。線上編輯器使用 Code-OSS (MIT), 授權與第三方聲明見 [`editor/licenses/`](editor/licenses/)。
