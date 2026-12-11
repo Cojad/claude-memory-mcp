@@ -14,10 +14,12 @@ import { parseMemoryFile } from "../memory/format";
 import { INDEX_FILENAME, isValidScope, parsePath, scopeDir } from "../memory/paths";
 import { GLOBAL_SCOPE, type Memory, type ValidationError } from "../memory/types";
 import { MemoryStore, StoreError, type DuplicateCandidate } from "./memories";
+import { DEFAULT_QUOTA, type Quota } from "./quota";
 
-export type FsErrorCode = "not_found" | "exists" | "readonly" | "invalid_path" | "invalid" | "not_empty" | "is_directory" | "not_directory";
+export type FsErrorCode = "quota" | "not_found" | "exists" | "readonly" | "invalid_path" | "invalid" | "not_empty" | "is_directory" | "not_directory";
 
 export const FS_ERROR_STATUS: Record<FsErrorCode, number> = {
+  quota: 413,
   not_found: 404,
   exists: 409,
   readonly: 403,
@@ -159,8 +161,9 @@ export class MemoryFs {
     readonly db: D1Database,
     readonly userId: string,
     now: () => Date = () => new Date(),
+    quota: Quota = DEFAULT_QUOTA,
   ) {
-    this.store = new MemoryStore(db, userId, now);
+    this.store = new MemoryStore(db, userId, now, quota);
   }
 
   // ------------------------------------------------------------------ helpers
@@ -211,7 +214,11 @@ export class MemoryFs {
 
   private async rememberOrThrow(scope: string, memory: Memory): Promise<WriteOutcome> {
     const res = await this.store.remember(scope, memory, "web");
-    if (!res.ok) throw new FsError("invalid", "驗證失敗, 沒有存檔", res.errors);
+    if (!res.ok) {
+      const quota = res.errors.find((e) => e.field === "quota");
+      if (quota) throw new FsError("quota", quota.message);
+      throw new FsError("invalid", "驗證失敗, 沒有存檔", res.errors);
+    }
     const f = await this.liveFile(res.path);
     return {
       status: res.status,

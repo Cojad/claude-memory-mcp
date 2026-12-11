@@ -18,6 +18,7 @@ import { env as workerEnv } from "cloudflare:workers";
 import { getUserId } from "./auth";
 import type { Env } from "./env";
 import { createMemoryServer } from "./mcp/server";
+import { quotaFromEnv } from "./store/quota";
 import { MCP_SCOPE, handleWeb } from "./web/routes";
 
 const LOCAL_HOSTNAMES = ["localhost", "127.0.0.1", "[::1]"];
@@ -43,7 +44,8 @@ export function getMcpHandler(resource: string): Handler {
       async () => {
         const userId = getUserId(getMcpAuthContext()?.props);
         if (!userId) throw new Error("MCP request without an authenticated user");
-        return createMemoryServer({ db: (workerEnv as unknown as Env).DB, userId });
+        const env = workerEnv as unknown as Env;
+        return createMemoryServer({ db: env.DB, userId, quota: quotaFromEnv(env) });
       },
       {
         route: new URL(resource).pathname,

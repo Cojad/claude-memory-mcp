@@ -413,6 +413,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("memory.importZip", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/settings#import`))),
     vscode.commands.registerCommand("memory.openSettings", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/settings`))),
     vscode.commands.registerCommand("memory.openAccount", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/account`))),
+    // Destructive actions are only on the account page (typed confirmation); never done from here.
+    vscode.commands.registerCommand("memory.openDanger", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/account#danger`))),
   );
 }
 

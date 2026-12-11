@@ -48,8 +48,10 @@ export class UpstreamError extends Error {
   }
 }
 
+/** A provider is offered only when both its client id (var) and client secret are set. */
 export function isConfigured(env: Env, p: UpstreamProvider): boolean {
-  return p === "github" ? !!(env.GITHUB_CLIENT_ID && env.GH_OAUTH_CLIENT_SECRET) : !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET);
+  const [id, secret] = p === "github" ? [env.GITHUB_CLIENT_ID, env.GH_OAUTH_CLIENT_SECRET] : [env.GOOGLE_CLIENT_ID, env.GOOGLE_OAUTH_CLIENT_SECRET];
+  return typeof id === "string" && id.trim() !== "" && typeof secret === "string" && secret !== "";
 }
 
 export async function authorizeUrl(
@@ -60,7 +62,7 @@ export async function authorizeUrl(
   const challenge = await pkceChallenge(o.verifier);
   if (p === "github") {
     const u = new URL(endpoint(env, "GITHUB_AUTHORIZE_URL"));
-    u.searchParams.set("client_id", env.GITHUB_CLIENT_ID);
+    u.searchParams.set("client_id", env.GITHUB_CLIENT_ID ?? "");
     u.searchParams.set("redirect_uri", o.redirectUri);
     u.searchParams.set("scope", "read:user user:email");
     u.searchParams.set("state", o.state);
@@ -70,7 +72,7 @@ export async function authorizeUrl(
     return u.toString();
   }
   const u = new URL(endpoint(env, "GOOGLE_AUTHORIZE_URL"));
-  u.searchParams.set("client_id", env.GOOGLE_CLIENT_ID);
+  u.searchParams.set("client_id", env.GOOGLE_CLIENT_ID ?? "");
   u.searchParams.set("redirect_uri", o.redirectUri);
   u.searchParams.set("response_type", "code");
   u.searchParams.set("scope", "openid email profile");
@@ -123,7 +125,7 @@ export async function fetchProfile(
 
 async function githubProfile(env: Env, o: { code: string; redirectUri: string; verifier: string }): Promise<ExternalProfile> {
   const tok = await postForm(endpoint(env, "GITHUB_TOKEN_URL"), {
-    client_id: env.GITHUB_CLIENT_ID,
+    client_id: env.GITHUB_CLIENT_ID ?? "",
     client_secret: env.GH_OAUTH_CLIENT_SECRET ?? "",
     code: o.code,
     redirect_uri: o.redirectUri,
@@ -194,7 +196,7 @@ export function validateGoogleClaims(c: IdTokenClaims, o: { clientId: string; no
 
 async function googleProfile(env: Env, o: { code: string; redirectUri: string; verifier: string; nonce: string }, now: number): Promise<ExternalProfile> {
   const tok = await postForm(endpoint(env, "GOOGLE_TOKEN_URL"), {
-    client_id: env.GOOGLE_CLIENT_ID,
+    client_id: env.GOOGLE_CLIENT_ID ?? "",
     client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET ?? "",
     code: o.code,
     redirect_uri: o.redirectUri,
@@ -205,5 +207,5 @@ async function googleProfile(env: Env, o: { code: string; redirectUri: string; v
   // The ID token comes straight from Google's token endpoint over TLS, so TLS server
   // validation stands in for the signature check (OIDC Core 3.1.3.7 step 6); the
   // claims are still validated.
-  return validateGoogleClaims(decodeJwtPayload(tok.id_token), { clientId: env.GOOGLE_CLIENT_ID, nonce: o.nonce }, now);
+  return validateGoogleClaims(decodeJwtPayload(tok.id_token), { clientId: env.GOOGLE_CLIENT_ID ?? "", nonce: o.nonce }, now);
 }

@@ -9,6 +9,7 @@ import type { Env } from "../env";
 import { FsError, MemoryFs, type ImportReport } from "../store/fs";
 import { MemoryStore, StoreError, resolveScope } from "../store/memories";
 import { MEMORY_MODES, getPreferences, setPreferences, type MemoryMode } from "../store/preferences";
+import { quotaFromEnv } from "../store/quota";
 import { MAX_IMPORT_BYTES, importSummary } from "./api";
 import { appNav, csrfField, html, message, type Raw } from "./html";
 import { checkCsrf, csrfToken, currentSession, htmlResponse, redirect, type CurrentSession } from "./http";
@@ -170,7 +171,7 @@ export async function postImport(request: Request, env: Env): Promise<Response> 
   if (!file || typeof file === "string") return settingsPage(request, env, s, { status: 400, error: "請選擇 zip 檔。" });
   if (file.size > MAX_IMPORT_BYTES) return settingsPage(request, env, s, { status: 413, error: `zip 檔不能超過 ${MAX_IMPORT_BYTES / 1024 / 1024} MB。` });
   try {
-    const report = await new MemoryFs(env.DB, s.user.id).importZip(new Uint8Array(await file.arrayBuffer()), { overwrite: form.get("overwrite") === "1" });
+    const report = await new MemoryFs(env.DB, s.user.id, undefined, quotaFromEnv(env)).importZip(new Uint8Array(await file.arrayBuffer()), { overwrite: form.get("overwrite") === "1" });
     return settingsPage(request, env, s, { report });
   } catch (e) {
     if (e instanceof FsError) return settingsPage(request, env, s, { status: 422, error: e.message });

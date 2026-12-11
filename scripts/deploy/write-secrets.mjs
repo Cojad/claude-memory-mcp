@@ -14,6 +14,10 @@ export const SECRET_MAP = {
   GOOGLE_OAUTH_CLIENT_SECRET: "GOOGLE_OAUTH_CLIENT_SECRET",
   SESSION_SECRET: "SESSION_SECRET",
 };
+// Always required. Of the two login providers at least one is required (GitHub alone is
+// the recommended setup); a missing optional secret is skipped, and that login is hidden.
+export const REQUIRED = ["SESSION_SECRET"];
+export const LOGIN_SECRETS = ["GH_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_CLIENT_SECRET"];
 
 const out = process.argv[2];
 if (!out) {
@@ -22,15 +26,23 @@ if (!out) {
 }
 
 const secrets = {};
-const missing = [];
+const skipped = [];
 for (const [workerName, envName] of Object.entries(SECRET_MAP)) {
   const value = process.env[envName];
-  if (!value) missing.push(envName);
-  else secrets[workerName] = value;
+  if (value) secrets[workerName] = value;
+  else skipped.push(envName);
 }
-if (missing.length) {
-  console.error(`::error::missing repo secrets: ${missing.join(", ")}`);
+const missingRequired = REQUIRED.filter((n) => !process.env[SECRET_MAP[n]]);
+if (missingRequired.length) {
+  console.error(`::error::missing repo secrets: ${missingRequired.join(", ")}`);
   process.exit(1);
+}
+if (!LOGIN_SECRETS.some((n) => process.env[SECRET_MAP[n]])) {
+  console.error(`::error::set at least one of ${LOGIN_SECRETS.join(" / ")} (otherwise nobody can sign in)`);
+  process.exit(1);
+}
+for (const n of skipped) {
+  console.log(`::warning::${n} is not set: skipped (that login stays hidden; a value uploaded earlier is kept by wrangler)`);
 }
 
 // "wx": fail if the file already exists; mode applies on creation.

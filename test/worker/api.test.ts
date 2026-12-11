@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { Env } from "../../src/env";
 import { serializeMemory } from "../../src/memory/format";
 import type { Memory } from "../../src/memory/types";
-import { linkIdentity, setPassword } from "../../src/store/accounts";
+import { linkIdentity } from "../../src/store/accounts";
 import { MemoryFs } from "../../src/store/fs";
 import { getPreferences } from "../../src/store/preferences";
 import { ensureUser } from "../../src/store/users";
@@ -25,10 +25,10 @@ function file(name: string, over: Partial<Memory> = {}): string {
   return serializeMemory({ name, description: `Description of ${name}`, type: "feedback", body: `Body of ${name}.`, why: "because", howToApply: "always", related: [], ...over });
 }
 
-async function session(userId: string) {
-  const env = { DB: db, SESSION_SECRET: SECRET, MCP_RESOURCE: `${ORIGIN}/mcp` } as unknown as Env;
+async function session(userId: string, vars: Record<string, unknown> = {}) {
+  const env = { DB: db, SESSION_SECRET: SECRET, MCP_RESOURCE: `${ORIGIN}/mcp`, ...vars } as unknown as Env;
   const h = new Headers();
-  await startSession(env, h, userId, "password");
+  await startSession(env, h, userId, "github");
   const cookie = (h.get("Set-Cookie") ?? "").split(";")[0]!;
   const call = (method: string, path: string, init: { body?: unknown; headers?: Record<string, string>; cookie?: boolean } = {}) => {
     const url = new URL(path, ORIGIN);
@@ -131,7 +131,7 @@ describe("/api/me", () => {
   it("returns basic account info and counts, never secrets", async () => {
     const userId = `me-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     await ensureUser(db, userId, { displayName: "Alice", email: `${userId}@example.com`, role: "admin" });
-    await setPassword(db, userId, "correct horse battery", `${userId}@example.com`);
+    await linkIdentity(db, userId, { provider: "google", subject: `g-${userId}`, email: `${userId}@example.com` });
     await linkIdentity(db, userId, { provider: "github", subject: `gh-${userId}`, display: "alice-gh" });
     const fs = new MemoryFs(db, userId);
     await fs.writeFile("global/a.md", file("a"), { create: true, overwrite: true });
@@ -150,12 +150,14 @@ describe("/api/me", () => {
       displayName: "Alice",
       email: `${userId}@example.com`,
       role: "admin",
-      providers: ["password", "github"],
+      providers: ["google", "github"],
       counts: { global: 2, projects: { "demo-repo": 2 }, total: 4 },
+      usage: { memories: 4, quota: { maxMemories: 2000, maxBytes: 10 * 1024 * 1024 } },
     });
+    expect((me.usage as { bytes: number }).bytes).toBeGreaterThan(100);
     expect(typeof me.createdAt).toBe("string");
-    expect(Object.keys(me).sort()).toEqual(["counts", "createdAt", "displayName", "email", "providers", "role"]);
-    expect(text).not.toMatch(/hash|salt|iterations|session|sid|gh-|secret|password_/i);
+    expect(Object.keys(me).sort()).toEqual(["counts", "createdAt", "displayName", "email", "providers", "role", "usage"]);
+    expect(text).not.toMatch(/hash|salt|iterations|session|sid|gh-|g-me|secret|password/i);
     expect(text).not.toContain(cookie.split("=")[1]!);
     expect((await call("GET", "/api/me", { cookie: false })).status).toBe(401);
     expect((await call("POST", "/api/me", { headers: X })).status).toBe(405);
@@ -218,5 +220,20 @@ describe("/api/fs/info and /api/logout", () => {
     expect(r.headers.get("Set-Cookie")).toMatch(/__Host-session=; .*Max-Age=0/);
     expect(await currentSession(new Request(`${ORIGIN}/edit`, { headers: { Cookie: cookie } }), env)).toBeNull();
     expect((await call("GET", "/api/me")).status).toBe(401);
+  });
+});
+
+describe("quotas over HTTP", () => {
+  it("the file API answers 413 quota with a Chinese message; quota comes from the env vars", async () => {
+    const userId = await newUser(db, "quota");
+    const { call } = await session(userId, { MAX_MEMORIES_PER_USER: "1" });
+    const put = (name: string) => call("PUT", `/api/fs/write?path=global/${name}.md&create=1&overwrite=1`, { body: { content: file(name) }, headers: X });
+    expect((await put("a")).status).toBe(200);
+    const r = await put("b");
+    expect(r.status).toBe(413);
+    expect(await r.json()).toMatchObject({ error: "quota", message: expect.stringMatching(/記憶數量上限 \(1 條\)/) });
+    expect((await put("a")).status).toBe(200); // updating an existing memory is fine
+    const me = (await (await call("GET", "/api/me")).json()) as { usage: { memories: number; quota: { maxMemories: number } } };
+    expect(me.usage).toMatchObject({ memories: 1, quota: { maxMemories: 1 } });
   });
 });

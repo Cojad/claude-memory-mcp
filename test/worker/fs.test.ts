@@ -284,7 +284,7 @@ describe("file API over HTTP (handleApi)", () => {
   async function session(userId: string) {
     const env = { DB: db, SESSION_SECRET: SECRET, MCP_RESOURCE: "https://memory.example.com/mcp" } as unknown as Env;
     const h = new Headers();
-    await startSession(env, h, userId, "password");
+    await startSession(env, h, userId, "github");
     const cookie = (h.get("Set-Cookie") ?? "").split(";")[0]!;
     const call = (method: string, path: string, init: { body?: unknown; headers?: Record<string, string> } = {}) => {
       const url = new URL(path, "https://memory.example.com");
@@ -356,7 +356,7 @@ describe("file API over HTTP (handleApi)", () => {
     const { env } = await session(await newUser(db, "api"));
     const h = new Headers();
     const dst = await newUser(db, "api");
-    await startSession(env, h, dst, "password");
+    await startSession(env, h, dst, "github");
     const cookie = (h.get("Set-Cookie") ?? "").split(";")[0]!;
     const url = new URL("/api/import?overwrite=false", "https://memory.example.com");
     const res = await handleApi(new Request(url, { method: "POST", headers: { Cookie: cookie, ...X, "Content-Type": "application/zip" }, body: zip }), env, url.pathname, "POST");

@@ -2,9 +2,8 @@
 // End-to-end tests for accounts, login and the MCP OAuth flow, against real `wrangler dev`
 // (local workerd, local D1 + KV) and a fake GitHub / Google provider started here.
 //
-// Seeding: invite codes are inserted directly into the local D1 before wrangler starts.
-// There is no HTTP backdoor; the admin is created by the real bootstrap rule (first GitHub
-// login "Cojad").
+// Sign-in is GitHub / Google only, with open registration. There is no HTTP backdoor; the
+// admin is created by the real bootstrap rule (first GitHub login ADMIN_LOGIN).
 
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import assert from "node:assert/strict";
@@ -13,7 +12,7 @@ import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { startFakeProvider } from "./fake-provider.mjs";
-import { Browser, TEST_SESSION_SECRET, inputValue, migrate, seedInvites, startWrangler, stop, workDir } from "./lib.mjs";
+import { Browser, TEST_SESSION_SECRET, fakeProviderConfig, inputValue, migrate, oauthLogin, providerVars, startWrangler, stop, workDir } from "./lib.mjs";
 
 const PORT = 8921;
 const FAKE_PORT = 8923;
@@ -22,26 +21,20 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const RESOURCE = `${BASE}/mcp`;
 const FAKE = `http://127.0.0.1:${FAKE_PORT}`;
 const CLIENT_REDIRECT = "http://127.0.0.1:9999/callback";
-const GITHUB_CLIENT_ID = "Ov23lil7JWnC0ZLznlYg";
-const GOOGLE_CLIENT_ID = "1034944724929-fqeirdrt79eb19ugjmi35987us8jmpo0.apps.googleusercontent.com";
+const ADMIN_LOGIN = "e2e-Admin";
+const MAX_MEMORIES = 4;
 
-const INVITES = { mallory: "seed-invite-mallory-0001", google: "seed-invite-google-0002", spare: "seed-invite-spare-0003" };
 const b64url = (b) => Buffer.from(b).toString("base64url");
 
 const work = workDir();
 const persist = join(work, "state");
 migrate(persist);
-seedInvites(persist, Object.values(INVITES));
 
 let w;
 let fake;
 
 before(async () => {
-  fake = await startFakeProvider({
-    port: FAKE_PORT,
-    github: { clientId: GITHUB_CLIENT_ID, clientSecret: "e2e-gh-secret", redirectUri: `${BASE}/auth/github/callback` },
-    google: { clientId: GOOGLE_CLIENT_ID, clientSecret: "e2e-google-secret", redirectUri: `${BASE}/auth/google/callback` },
-  });
+  fake = await startFakeProvider(fakeProviderConfig(FAKE_PORT, BASE));
   w = await startWrangler({
     port: PORT,
     persist,
@@ -49,13 +42,9 @@ before(async () => {
       MCP_RESOURCE: RESOURCE,
       DEV_AUTH: 0,
       SESSION_SECRET: TEST_SESSION_SECRET,
-      GH_OAUTH_CLIENT_SECRET: "e2e-gh-secret",
-      GOOGLE_OAUTH_CLIENT_SECRET: "e2e-google-secret",
-      GITHUB_AUTHORIZE_URL: `${FAKE}/gh/authorize`,
-      GITHUB_TOKEN_URL: `${FAKE}/gh/token`,
-      GITHUB_API_URL: `${FAKE}/gh/api`,
-      GOOGLE_AUTHORIZE_URL: `${FAKE}/google/auth`,
-      GOOGLE_TOKEN_URL: `${FAKE}/google/token`,
+      ADMIN_GITHUB_LOGIN: ADMIN_LOGIN,
+      MAX_MEMORIES_PER_USER: MAX_MEMORIES,
+      ...providerVars(FAKE),
     },
   });
 });
@@ -69,21 +58,11 @@ after(async () => {
 // ---------------------------------------------------------------------------
 // helpers
 
-async function githubLogin(browser, user, next = "/account") {
-  fake.state.github = user;
-  return browser.go(`${BASE}/auth/github/start?next=${encodeURIComponent(next)}`);
-}
-async function googleLogin(browser, user, next = "/account") {
-  fake.state.google = user;
-  return browser.go(`${BASE}/auth/google/start?next=${encodeURIComponent(next)}`);
-}
+const githubLogin = (browser, user, next = "/account") => oauthLogin(browser, BASE, fake, "github", user, next);
+const googleLogin = (browser, user, next = "/account") => oauthLogin(browser, BASE, fake, "google", user, next);
 async function csrfOf(browser, path) {
   const r = await browser.go(`${BASE}${path}`);
   return { csrf: inputValue(r.text, "csrf"), page: r };
-}
-async function passwordLogin(browser, email, password, next = "/account") {
-  const { csrf } = await csrfOf(browser, `/login?next=${encodeURIComponent(next)}`);
-  return browser.go(`${BASE}/login`, { method: "POST", form: { csrf, next, email, password } });
 }
 async function registerClient(name = "e2e client") {
   const r = await fetch(`${BASE}/register`, {
@@ -129,11 +108,44 @@ const callText = async (client, name, args = {}) => {
   const r = await client.callTool({ name, arguments: args });
   return r.content.map((c) => c.text).join("\n");
 };
+const callTool = async (client, name, args = {}) => {
+  const r = await client.callTool({ name, arguments: args });
+  return { text: r.content.map((c) => c.text).join("\n"), isError: r.isError === true };
+};
+/** Full MCP OAuth flow for an already signed-in browser → { access_token, refresh_token, client_id }. */
+async function mcpTokenFor(browser) {
+  const reg = await registerClient("token helper");
+  const { verifier, challenge } = pkce();
+  let r = await browser.go(authorizeUrl(reg.client_id, challenge, "h"));
+  r = await browser.go(`${BASE}/authorize`, { method: "POST", form: { csrf: inputValue(r.text, "csrf"), handle: inputValue(r.text, "handle"), decision: "approve" } }, [CLIENT_REDIRECT]);
+  assert.ok(r.stopped, `expected redirect to client, got ${r.url}`);
+  const code = new URL(r.url).searchParams.get("code");
+  const tok = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: CLIENT_REDIRECT, client_id: reg.client_id, code_verifier: verifier, resource: RESOURCE });
+  assert.equal(tok.status, 200, JSON.stringify(tok.body));
+  return { ...tok.body, client_id: reg.client_id };
+}
+async function rawMcp(token) {
+  return fetch(RESOURCE, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+  });
+}
+/** Call the file API as a signed-in browser. */
+async function api(b, method, path, body) {
+  const h = { cookie: [...b.jar(BASE)].map(([k, v]) => `${k}=${v}`).join("; ") };
+  if (method !== "GET") h["x-requested-with"] = "memory-editor";
+  if (body !== undefined) h["content-type"] = "application/json";
+  return fetch(`${BASE}${path}`, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: "manual" });
+}
+function memoryFile(name, body = `Body of ${name}.`) {
+  return `---\nname: ${name}\ndescription: Description of ${name}\nmetadata:\n  type: user\n---\n\n${body}\n`;
+}
+const note = (name, body = `Body of ${name}.`) => ({ scope: "global", name, type: "reference", description: `About ${name}`, body, source: "code-cli" });
 
-const ADMIN = { id: 5554735, login: "cojad", name: "Cojad", email: "cojad@example.com" };
+const ADMIN = { id: 5554735, login: "E2E-ADMIN", name: "The Admin", email: "admin@example.com" };
 const MALLORY = { id: 777001, login: "mallory", name: "Mallory", email: "mallory@example.com" };
-const PW_EMAIL = "alice@example.com";
-const PW_PASSWORD = "correct horse battery";
+const ALICE_GOOGLE = { sub: "g-alice", email: "alice@example.com", email_verified: true, name: "Alice G" };
 
 // ---------------------------------------------------------------------------
 
@@ -184,7 +196,7 @@ describe("e2e auth: discovery and protected /mcp", () => {
     assert.ok(c.client_id);
   });
 
-  it("login page has security headers; POST without CSRF token is refused", async () => {
+  it("login page: security headers, only GitHub / Google buttons, no password form", async () => {
     const r = await fetch(`${BASE}/login`);
     assert.equal(r.status, 200);
     assert.match(r.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
@@ -193,143 +205,68 @@ describe("e2e auth: discovery and protected /mcp", () => {
     assert.equal(r.headers.get("referrer-policy"), "no-referrer");
     const html = await r.text();
     assert.match(html, /登入 Claude 記憶/);
-    assert.match(html, /使用 GitHub 登入/);
-    assert.match(html, /使用 Google 登入/);
-    const b = new Browser();
-    const post = await b.request(`${BASE}/login`, { method: "POST", form: { email: "x@example.com", password: "whatever-pass" } });
-    assert.equal(post.status, 403);
+    assert.match(html, /href="\/auth\/github\/start\?next=%2Faccount"[^>]*>使用 GitHub 登入/);
+    assert.match(html, /href="\/auth\/google\/start\?next=%2Faccount"[^>]*>使用 Google 登入/);
+    assert.match(html, /第一次登入會自動建立帳號/);
+    assert.doesNotMatch(html, /<form|type="password"|name="email"|密碼|邀請|\/signup/);
+  });
+
+  it("password and invite routes are gone", async () => {
+    const form = { "content-type": "application/x-www-form-urlencoded" };
+    assert.equal((await fetch(`${BASE}/login`, { method: "POST", headers: form, body: "email=a%40b.c&password=x" })).status, 405);
+    for (const path of ["/signup", "/account/password", "/account/invites"]) {
+      assert.equal((await fetch(`${BASE}${path}`)).status, 404, `GET ${path}`);
+      assert.equal((await fetch(`${BASE}${path}`, { method: "POST", headers: form, body: "x=1" })).status, 404, `POST ${path}`);
+    }
+    assert.equal((await fetch(`${BASE}/account/delete`)).status, 405);
   });
 });
 
 describe("e2e auth: accounts", () => {
   const admin = new Browser();
-  let adminInvite;
 
-  it("first GitHub login as Cojad (case-insensitive) becomes admin", async () => {
+  it("first GitHub login matching ADMIN_GITHUB_LOGIN (case-insensitive) creates the admin account", async () => {
     const r = await githubLogin(admin, ADMIN);
     assert.equal(r.res.status, 200, r.text);
     assert.equal(new URL(r.url).pathname, "/account");
     assert.match(r.text, /\(管理員\)/);
-    assert.match(r.text, /產生邀請碼/);
+    assert.match(r.text, /<h2>使用者<\/h2>/);
+    assert.doesNotMatch(r.text, /邀請碼|密碼/);
+    assert.match(r.text, new RegExp(`用量: 0 / ${MAX_MEMORIES} 條記憶`));
     assert.ok(fake.state.requests.includes("POST /gh/token"));
   });
 
-  it("a second account with GitHub login 'Cojad' (different id) is not made admin", async () => {
-    const b = new Browser();
-    const r = await githubLogin(b, { id: 99999, login: "COJAD", name: "Impostor", email: "x@example.com" });
-    assert.equal(new URL(r.url).pathname, "/signup");
-    assert.match(r.text, /邀請碼/);
-  });
-
-  it("admin creates an invite (shown once)", async () => {
-    const { csrf } = await csrfOf(admin, "/account");
-    const r = await admin.go(`${BASE}/account/invites`, { method: "POST", form: { csrf } });
-    assert.equal(r.res.status, 200);
-    const m = /<code class="code">([A-Za-z0-9_-]{20,})<\/code>/.exec(r.text);
-    assert.ok(m, "invite code shown");
-    adminInvite = m[1];
-    const again = await admin.go(`${BASE}/account`);
-    assert.doesNotMatch(again.text, new RegExp(adminInvite));
-    assert.match(again.text, /未使用/);
-  });
-
-  it("non-admin cannot create invites", async () => {
-    const b = new Browser();
-    await googleLogin(b, { sub: "g-temp", email: "temp@example.com", email_verified: true, name: "Temp" });
-    // not signed up (no invite yet) → no session; posting is refused / redirected
-    const { csrf } = await csrfOf(b, "/login");
-    const r = await b.request(`${BASE}/account/invites`, { method: "POST", form: { csrf } });
-    assert.equal(r.status, 303);
-    assert.match(r.headers.get("location"), /^\/login/);
-  });
-
-  it("password sign-up requires a valid invite", async () => {
-    const b = new Browser();
-    let { csrf } = await csrfOf(b, "/signup");
-    let r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "password", invite: "wrong-code", email: PW_EMAIL, password: PW_PASSWORD, password2: PW_PASSWORD } });
-    assert.equal(r.res.status, 400);
-    assert.match(r.text, /邀請碼無效/);
-    ({ csrf } = await csrfOf(b, "/signup"));
-    r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "password", invite: adminInvite, email: PW_EMAIL, password: "short", password2: "short" } });
-    assert.equal(r.res.status, 400);
-    assert.match(r.text, /至少需要 10/);
-    r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "password", invite: adminInvite, email: PW_EMAIL, password: PW_PASSWORD, password2: PW_PASSWORD } });
-    assert.equal(r.res.status, 200, r.text);
+  it("a second account with the same GitHub login (different id) is created, but not as admin", async () => {
+    const r = await githubLogin(new Browser(), { id: 99999, login: "e2e-admin", name: "Impostor", email: "x@example.com" });
     assert.equal(new URL(r.url).pathname, "/account");
-    assert.match(r.text, /alice@example\.com/);
+    assert.match(r.text, /Impostor/);
     assert.doesNotMatch(r.text, /\(管理員\)/);
+    assert.doesNotMatch(r.text, /<h2>使用者<\/h2>/);
   });
 
-  it("an invite works only once", async () => {
-    const b = new Browser();
-    const { csrf } = await csrfOf(b, "/signup");
-    const r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "password", invite: adminInvite, email: "bob@example.com", password: PW_PASSWORD, password2: PW_PASSWORD } });
-    assert.equal(r.res.status, 400);
-    assert.match(r.text, /邀請碼無效/);
-  });
-
-  it("password login, wrong password, logout", async () => {
-    const b = new Browser();
-    let r = await passwordLogin(b, PW_EMAIL, "wrong password!!");
-    assert.equal(r.res.status, 401);
-    assert.match(r.text, /Email 或密碼錯誤/);
-    r = await passwordLogin(b, "ALICE@example.com", PW_PASSWORD);
-    assert.equal(new URL(r.url).pathname, "/account");
-    assert.ok(b.cookie(BASE, "__Host-session"));
-    const { csrf } = await csrfOf(b, "/account");
-    r = await b.go(`${BASE}/logout`, { method: "POST", form: { csrf } });
-    assert.equal(new URL(r.url).pathname, "/login");
-    r = await b.go(`${BASE}/account`);
-    assert.equal(new URL(r.url).pathname, "/login");
-  });
-
-  it("a replayed session cookie is rejected after logout", async () => {
-    const b = new Browser();
-    await passwordLogin(b, PW_EMAIL, PW_PASSWORD);
-    const cookie = b.cookie(BASE, "__Host-session");
-    const { csrf } = await csrfOf(b, "/account");
-    await b.go(`${BASE}/logout`, { method: "POST", form: { csrf } });
-    const r = await fetch(`${BASE}/account`, { headers: { cookie: `__Host-session=${cookie}` }, redirect: "manual" });
-    assert.equal(r.status, 302);
-  });
-
-  it("throttles password logins: 5 failures per email+IP in 15 minutes", async () => {
-    const b = new Browser();
-    for (let i = 0; i < 5; i++) {
-      const r = await passwordLogin(b, "throttle@example.com", `wrong-password-${i}`);
-      assert.equal(r.res.status, 401);
-    }
-    const r = await passwordLogin(b, "throttle@example.com", "anything-at-all");
-    assert.equal(r.res.status, 429);
-    assert.match(r.text, /失敗次數過多/);
-  });
-
-  it("non-invited GitHub user is asked for an invite and not let in", async () => {
+  it("an unknown GitHub user's first login creates an account directly; the next login signs in to it", async () => {
     const b = new Browser();
     let r = await githubLogin(b, MALLORY);
-    assert.equal(new URL(r.url).pathname, "/signup");
-    assert.match(r.text, /mallory/);
-    assert.equal(b.cookie(BASE, "__Host-session"), undefined);
-    const csrf = inputValue(r.text, "csrf");
-    r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "oauth", invite: "not-a-real-invite" } });
-    assert.equal(r.res.status, 400);
-    assert.match(r.text, /邀請碼無效/);
-    r = await b.go(`${BASE}/account`);
-    assert.equal(new URL(r.url).pathname, "/login");
-    // Logging in again still needs an invite: nothing was created.
-    r = await githubLogin(new Browser(), MALLORY);
-    assert.equal(new URL(r.url).pathname, "/signup");
-  });
-
-  it("GitHub user with an invite gets an account; next login goes straight in", async () => {
-    const b = new Browser();
-    let r = await githubLogin(b, MALLORY);
-    const csrf = inputValue(r.text, "csrf");
-    r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "oauth", invite: INVITES.mallory } });
     assert.equal(new URL(r.url).pathname, "/account");
     assert.match(r.text, /Mallory/);
+    assert.ok(b.cookie(BASE, "__Host-session"));
     r = await githubLogin(new Browser(), MALLORY);
     assert.equal(new URL(r.url).pathname, "/account");
+    const list = await admin.go(`${BASE}/account`);
+    assert.equal(list.text.match(/<td>Mallory<\/td>/g)?.length, 1);
+  });
+
+  it("logout; a replayed session cookie is rejected afterwards", async () => {
+    const b = new Browser();
+    await githubLogin(b, MALLORY);
+    const cookie = b.cookie(BASE, "__Host-session");
+    const { csrf } = await csrfOf(b, "/account");
+    let r = await b.go(`${BASE}/logout`, { method: "POST", form: { csrf } });
+    assert.equal(new URL(r.url).pathname, "/login");
+    r = await b.go(`${BASE}/account`);
+    assert.equal(new URL(r.url).pathname, "/login");
+    const replay = await fetch(`${BASE}/account`, { headers: { cookie: `__Host-session=${cookie}` }, redirect: "manual" });
+    assert.equal(replay.status, 302);
   });
 
   it("Google login: unverified email, wrong nonce and wrong audience are rejected", async () => {
@@ -344,16 +281,14 @@ describe("e2e auth: accounts", () => {
     assert.match(r.text, /audience/);
   });
 
-  it("Google login with invite; email equal to an existing account is NOT auto-linked", async () => {
+  it("Google login with an email equal to an existing account's is NOT auto-linked", async () => {
     const b = new Browser();
-    // Same email as the password user alice: must become a separate account (invite needed).
-    let r = await googleLogin(b, { sub: "g-alice", email: PW_EMAIL, email_verified: true, name: "Alice G" });
-    assert.equal(new URL(r.url).pathname, "/signup");
-    const csrf = inputValue(r.text, "csrf");
-    r = await b.go(`${BASE}/signup`, { method: "POST", form: { csrf, kind: "oauth", invite: INVITES.google } });
+    const r = await googleLogin(b, { sub: "g-mallory", email: MALLORY.email, email_verified: true, name: "Mallory G" });
     assert.equal(new URL(r.url).pathname, "/account");
-    assert.match(r.text, /Alice G/);
-    assert.doesNotMatch(r.text, /Email \+ 密碼/);
+    assert.match(r.text, /Mallory G/);
+    assert.match(r.text, /<td>Google<\/td>/);
+    assert.doesNotMatch(r.text, /<td>GitHub<\/td>/);
+    assert.doesNotMatch(r.text, /<td>mallory<\/td>/);
   });
 
   it("callback with a state that does not match the cookie is refused", async () => {
@@ -366,52 +301,39 @@ describe("e2e auth: accounts", () => {
     assert.match(cb.text, /登入請求無效/);
   });
 
-  it("link GitHub to the password account, then log in with it and reset the password", async () => {
+  it("link GitHub to a Google account, then sign in with either; someone else's identity is refused", async () => {
     const b = new Browser();
-    await passwordLogin(b, PW_EMAIL, PW_PASSWORD);
+    await googleLogin(b, ALICE_GOOGLE);
     let { csrf } = await csrfOf(b, "/account");
-    fake.state.github = { id: 424242, login: "alice-gh", name: "Alice GH", email: PW_EMAIL };
+    const aliceGh = { id: 424242, login: "alice-gh", name: "Alice GH", email: ALICE_GOOGLE.email };
+    fake.state.github = aliceGh;
     let r = await b.go(`${BASE}/auth/github/link`, { method: "POST", form: { csrf } });
     assert.equal(new URL(r.url).pathname, "/account");
     assert.match(r.text, /已綁定新的登入方式/);
     assert.match(r.text, /alice-gh/);
 
-    // Linking an identity that belongs to someone else is refused (no merge).
-    ({ csrf } = await csrfOf(b, "/account"));
-    fake.state.google = { sub: "g-alice", email: PW_EMAIL, email_verified: true, name: "Alice G" };
-    r = await b.go(`${BASE}/auth/google/link`, { method: "POST", form: { csrf } });
-    assert.match(r.text, /已經綁定到另一個帳號/);
+    r = await githubLogin(new Browser(), aliceGh);
+    assert.match(r.text, /Alice G/);
+    assert.match(r.text, /<td>Google<\/td>/);
 
-    // Password change from a password session needs the current password.
     ({ csrf } = await csrfOf(b, "/account"));
-    r = await b.go(`${BASE}/account/password`, { method: "POST", form: { csrf, current: "nope nope nope", password: "new password 1", password2: "new password 1" } });
-    assert.equal(r.res.status, 401);
+    fake.state.github = { id: 434343, login: "alice-second", name: "Alice 2", email: ALICE_GOOGLE.email };
+    r = await b.go(`${BASE}/auth/github/link`, { method: "POST", form: { csrf } });
+    assert.match(r.text, /這個帳號已經綁定了同類型的登入方式/);
 
-    // "Forgot password": sign in with the linked GitHub and set a new one without the old.
+    // Linking an identity that belongs to another account is refused (no merge).
     const g = new Browser();
-    r = await githubLogin(g, { id: 424242, login: "alice-gh", name: "Alice GH", email: PW_EMAIL });
-    assert.equal(new URL(r.url).pathname, "/account");
-    assert.match(r.text, /alice@example\.com/);
+    await githubLogin(g, { id: 515151, login: "gh-only", name: "GH Only", email: "gho@example.com" });
     ({ csrf } = await csrfOf(g, "/account"));
-    const NEW = "brand new password 2";
-    r = await g.go(`${BASE}/account/password`, { method: "POST", form: { csrf, password: NEW, password2: NEW } });
-    assert.match(r.text, /密碼已更新/);
-    r = await passwordLogin(new Browser(), PW_EMAIL, PW_PASSWORD);
-    assert.equal(r.res.status, 401);
-    r = await passwordLogin(new Browser(), PW_EMAIL, NEW);
-    assert.equal(new URL(r.url).pathname, "/account");
-    // keep the original password for the following tests
-    const b2 = new Browser();
-    await passwordLogin(b2, PW_EMAIL, NEW);
-    ({ csrf } = await csrfOf(b2, "/account"));
-    await b2.go(`${BASE}/account/password`, { method: "POST", form: { csrf, current: NEW, password: PW_PASSWORD, password2: PW_PASSWORD } });
+    fake.state.google = ALICE_GOOGLE;
+    r = await g.go(`${BASE}/auth/google/link`, { method: "POST", form: { csrf } });
+    assert.match(r.text, /已經綁定到另一個帳號/);
   });
 
   it("admin sees all users", async () => {
     const r = await admin.go(`${BASE}/account`);
     assert.match(r.text, /<h2>使用者<\/h2>/);
-    assert.match(r.text, /Mallory/);
-    assert.match(r.text, /alice@example\.com/);
+    for (const n of ["Mallory", "Mallory G", "Alice G", "Impostor"]) assert.match(r.text, new RegExp(`<td>${n}</td>`));
   });
 });
 
@@ -421,7 +343,7 @@ describe("e2e auth: MCP OAuth flow", () => {
     await client?.close().catch(() => {});
   });
 
-  it("DCR → /authorize → password login → consent → code → token → tools/list", async () => {
+  it("DCR → /authorize → GitHub login → consent → code → token → tools/list", async () => {
     const reg = await registerClient("E2E MCP <client>");
     const { verifier, challenge } = pkce();
     const b = new Browser();
@@ -430,10 +352,12 @@ describe("e2e auth: MCP OAuth flow", () => {
     let r = await b.go(authorizeUrl(reg.client_id, challenge, "st-1"));
     assert.equal(new URL(r.url).pathname, "/login");
     assert.match(r.text, /會再請你確認/);
-    const next = inputValue(r.text, "next");
+    assert.match(r.text, /使用 GitHub 登入/);
+    const next = new URL(r.url).searchParams.get("next");
     assert.ok(next.startsWith("/authorize?"), next);
 
-    r = await b.go(`${BASE}/login`, { method: "POST", form: { csrf: inputValue(r.text, "csrf"), next, email: PW_EMAIL, password: PW_PASSWORD } });
+    // The login button carries next=/authorize?…; GitHub login (open registration) returns there.
+    r = await githubLogin(b, { id: 880001, login: "oauth-user", name: "OAuth User", email: "oauth@example.com" }, next);
     assert.equal(new URL(r.url).pathname, "/authorize");
     assert.match(r.text, /允許 E2E MCP &#60;client&#62; 存取你的記憶/);
     assert.match(r.text, /127\.0\.0\.1/);
@@ -510,7 +434,7 @@ describe("e2e auth: MCP OAuth flow", () => {
     const reg = await registerClient("deny");
     const { challenge } = pkce();
     const b = new Browser();
-    await passwordLogin(b, PW_EMAIL, PW_PASSWORD);
+    await githubLogin(b, MALLORY);
     let r = await b.go(authorizeUrl(reg.client_id, challenge, "st-deny"));
     r = await b.go(`${BASE}/authorize`, { method: "POST", form: { csrf: inputValue(r.text, "csrf"), handle: inputValue(r.text, "handle"), decision: "deny" } }, [CLIENT_REDIRECT]);
     assert.ok(r.stopped);
@@ -529,12 +453,175 @@ describe("e2e auth: MCP OAuth flow", () => {
   });
 });
 
-describe("e2e auth: production hostname", () => {
+describe("e2e auth: quotas", () => {
+  it(`MAX_MEMORIES_PER_USER=${MAX_MEMORIES}: MCP remember / import and the file API refuse new memories`, async () => {
+    const b = new Browser();
+    await githubLogin(b, { id: 660001, login: "quota-user", name: "Quota User", email: "q@example.com" });
+    const tok = await mcpTokenFor(b);
+    const c = await mcpClient(tok.access_token);
+    try {
+      for (let i = 0; i < MAX_MEMORIES; i++) assert.match(await callText(c, "remember", note(`q-${i}`)), /Created/);
+      let r = await callTool(c, "remember", note("q-extra"));
+      assert.equal(r.isError, true);
+      assert.match(r.text, /quota: 已達每個帳號的記憶數量上限 \(4 條\)/);
+      // updating an existing memory still works
+      assert.match(await callText(c, "remember", note("q-0", "Updated.")), /Updated/);
+      r = await callTool(c, "import_memory_files", { scope: "global", files: [{ filename: "q-imp.md", content: memoryFile("q-imp") }] });
+      assert.match(r.text, /q-imp\.md: invalid — quota: 已達/);
+      const put = await api(b, "PUT", "/api/fs/write?path=global/q-web.md&create=1&overwrite=1", { content: memoryFile("q-web") });
+      assert.equal(put.status, 413);
+      assert.match((await put.json()).message, /記憶數量上限/);
+      const acct = await b.go(`${BASE}/account`);
+      assert.match(acct.text, /用量: 4 \/ 4 條記憶/);
+    } finally {
+      await c.close();
+    }
+  });
+});
+
+describe("e2e auth: danger zone on /account", () => {
+  it("清除全部歷史: needs the typed confirmation; removes versions and forgotten memories, keeps current files", async () => {
+    const b = new Browser();
+    await githubLogin(b, { id: 670001, login: "purge-user", name: "Purge User", email: "p@example.com" });
+    const tok = await mcpTokenFor(b);
+    const c = await mcpClient(tok.access_token);
+    try {
+      await callText(c, "remember", note("keep", "first"));
+      await callText(c, "remember", note("keep", "second"));
+      await callText(c, "remember", note("gone"));
+      await callText(c, "forget", { scope: "global", name: "gone", reason: "test" });
+      let v = await (await api(b, "GET", "/api/fs/versions?path=global/keep.md")).json();
+      assert.deepEqual(v.versions.map((x) => x.version), [2, 1]);
+
+      let { csrf, page } = await csrfOf(b, "/account");
+      assert.match(page.text, /id="danger"/);
+      assert.match(page.text, /請輸入「清除歷史」確認/);
+      let r = await b.go(`${BASE}/account/purge-history`, { method: "POST", form: { csrf, confirm: "清除" } });
+      assert.equal(r.res.status, 400);
+      assert.match(r.text, /沒有執行: 請在確認欄輸入「清除歷史」/);
+      r = await b.go(`${BASE}/account/purge-history`, { method: "POST", form: { confirm: "清除歷史" } });
+      assert.equal(r.res.status, 403);
+      v = await (await api(b, "GET", "/api/fs/versions?path=global/keep.md")).json();
+      assert.equal(v.versions.length, 2, "nothing purged yet");
+
+      r = await b.go(`${BASE}/account/purge-history`, { method: "POST", form: { csrf, confirm: "清除歷史" } });
+      assert.equal(r.res.status, 200, r.text);
+      assert.match(r.text, /已清除全部歷史/);
+      assert.match(r.text, /刪除了 \d+ 個舊版本/);
+      assert.match(r.text, /刪除了 1 個已刪除的檔案/);
+
+      v = await (await api(b, "GET", "/api/fs/versions?path=global/keep.md")).json();
+      assert.deepEqual(v.versions.map((x) => [x.version, x.current]), [[2, true]], "no older versions left");
+      const restore = await api(b, "POST", "/api/fs/restore", { path: "global/keep.md", version: 1 });
+      assert.equal(restore.status, 404);
+      assert.match(await (await api(b, "GET", "/api/fs/read?path=global/keep.md")).text(), /second/);
+      // the forgotten memory is gone for good: no versions left to restore
+      const gone = await api(b, "GET", "/api/fs/versions?path=global/gone.md");
+      if (gone.status === 200) assert.deepEqual((await gone.json()).versions, []);
+      else assert.equal(gone.status, 404);
+      assert.match(await callText(c, "recall", { names: ["keep"] }), /second/);
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("重置記憶: removes all memories; the same OAuth token keeps working with an empty memory", async () => {
+    const b = new Browser();
+    await githubLogin(b, { id: 670002, login: "reset-user", name: "Reset User", email: "r@example.com" });
+    const tok = await mcpTokenFor(b);
+    const c = await mcpClient(tok.access_token);
+    try {
+      await callText(c, "remember", note("reset-a"));
+      await callText(c, "remember", { ...note("reset-b"), scope: "some-repo", type: "project", why: "w", how_to_apply: "h" });
+      assert.match(await callText(c, "get_index", { environment: "code-cli" }), /reset-a/);
+      const { csrf } = await csrfOf(b, "/account");
+      let r = await b.go(`${BASE}/account/reset-memories`, { method: "POST", form: { csrf, confirm: "刪除帳號" } });
+      assert.equal(r.res.status, 400);
+      assert.match(await callText(c, "get_index", { environment: "code-cli" }), /reset-a/);
+      r = await b.go(`${BASE}/account/reset-memories`, { method: "POST", form: { csrf, confirm: "重置記憶" } });
+      assert.equal(r.res.status, 200, r.text);
+      assert.match(r.text, /已重置記憶/);
+      assert.match(r.text, /刪除了 2 條記憶/);
+
+      const idx = await callText(c, "get_index", { environment: "code-cli", scope: "some-repo" });
+      assert.doesNotMatch(idx, /reset-a|reset-b/);
+      assert.match(idx, /no memories yet/);
+      assert.doesNotMatch(await callText(c, "list_scopes"), /some-repo/);
+      assert.deepEqual((await (await api(b, "GET", "/api/fs/list?path=global")).json()).entries, []);
+      // still signed in, still able to write
+      assert.equal(new URL((await b.go(`${BASE}/account`)).url).pathname, "/account");
+      assert.match(await callText(c, "remember", note("after-reset")), /Created global\/after-reset\.md \(version 1\)/);
+    } finally {
+      await c.close();
+    }
+  });
+
+  it("刪除帳號: deletes the account, revokes OAuth tokens, logs out; other accounts are untouched", async () => {
+    const victimUser = { id: 690001, login: "victim", name: "Victim", email: "v@example.com" };
+    const b = new Browser();
+    await githubLogin(b, victimUser);
+    const tok = await mcpTokenFor(b);
+    const c = await mcpClient(tok.access_token);
+    await callText(c, "remember", note("victim-note"));
+    await c.close();
+
+    const other = new Browser();
+    await githubLogin(other, { id: 690002, login: "bystander", name: "Bystander", email: "by@example.com" });
+    const otherTok = await mcpTokenFor(other);
+    const oc = await mcpClient(otherTok.access_token);
+    await callText(oc, "remember", note("bystander-note"));
+
+    try {
+      const { csrf, page } = await csrfOf(b, "/account");
+      assert.match(page.text, /刪除後無法復原/);
+      assert.match(page.text, /請輸入「刪除帳號」確認/);
+      let r = await b.go(`${BASE}/account/delete`, { method: "POST", form: { csrf, confirm: "Victim" } });
+      assert.equal(r.res.status, 400);
+      assert.equal((await rawMcp(tok.access_token)).status, 200, "nothing deleted after a wrong confirmation");
+
+      r = await b.go(`${BASE}/account/delete`, { method: "POST", form: { csrf, confirm: "刪除帳號" } });
+      assert.equal(r.res.status, 200, r.text);
+      assert.match(r.text, /帳號已刪除/);
+      assert.equal(b.cookie(BASE, "__Host-session"), undefined, "session cookie cleared");
+      assert.equal(new URL((await b.go(`${BASE}/account`)).url).pathname, "/login");
+
+      // OAuth grant revoked: access token → 401, refresh token → invalid_grant
+      assert.equal((await rawMcp(tok.access_token)).status, 401);
+      const ref = await tokenRequest({ grant_type: "refresh_token", refresh_token: tok.refresh_token, client_id: tok.client_id });
+      assert.equal(ref.status, 400);
+      assert.equal(ref.body.error, "invalid_grant");
+
+      // the other account is untouched
+      assert.match(await callText(oc, "recall", { names: ["bystander-note"] }), /Body of bystander-note/);
+      assert.equal(new URL((await other.go(`${BASE}/account`)).url).pathname, "/account");
+
+      // signing in again with the same GitHub account starts a new, empty account
+      const again = new Browser();
+      r = await githubLogin(again, victimUser);
+      assert.equal(new URL(r.url).pathname, "/account");
+      assert.match(r.text, /用量: 0 \//);
+      const t2 = await mcpTokenFor(again);
+      const c2 = await mcpClient(t2.access_token);
+      assert.match(await callText(c2, "recall", { names: ["victim-note"] }), /found 0/);
+      await c2.close();
+    } finally {
+      await oc.close();
+    }
+  });
+});
+
+describe("e2e auth: production hostname, GitHub-only configuration", () => {
   let prod;
   before(async () => {
     // Requests presented as https://memory.cojad.com with DEV_AUTH=1 in the env:
-    // DEV_AUTH must be ignored because the hostname is not localhost.
-    prod = await startWrangler({ port: PROD_PORT, persist, host: "memory.cojad.com", vars: { DEV_AUTH: 1, SESSION_SECRET: TEST_SESSION_SECRET } });
+    // DEV_AUTH must be ignored because the hostname is not localhost. Only GitHub is set up:
+    // GOOGLE_CLIENT_ID is empty (a Google secret alone does not enable Google).
+    prod = await startWrangler({
+      port: PROD_PORT,
+      persist,
+      host: "memory.cojad.com",
+      vars: { DEV_AUTH: 1, SESSION_SECRET: TEST_SESSION_SECRET, GH_OAUTH_CLIENT_SECRET: "x", GOOGLE_CLIENT_ID: "", GOOGLE_OAUTH_CLIENT_SECRET: "y" },
+    });
   });
   after(async () => {
     await stop(prod);
@@ -560,8 +647,14 @@ describe("e2e auth: production hostname", () => {
     assert.match(login.headers.get("strict-transport-security") ?? "", /max-age=/);
   });
 
-  it("GitHub login without a configured secret is reported, not attempted", async () => {
-    const r = await fetch(`${prod.base}/auth/github/start`, { redirect: "manual" });
+  it("Google is hidden and refused when GOOGLE_CLIENT_ID is missing; GitHub is offered", async () => {
+    const html = await (await fetch(`${prod.base}/login`)).text();
+    assert.match(html, /使用 GitHub 登入/);
+    assert.doesNotMatch(html, /Google/);
+    const r = await fetch(`${prod.base}/auth/google/start`, { redirect: "manual" });
     assert.equal(r.status, 503);
+    const gh = await fetch(`${prod.base}/auth/github/start`, { redirect: "manual" });
+    assert.equal(gh.status, 302);
+    assert.match(gh.headers.get("location") ?? "", /^https:\/\/github\.com\/login\/oauth\/authorize\?/);
   });
 });

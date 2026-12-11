@@ -1,12 +1,13 @@
 /**
  * Web pages served by OAuthProvider's defaultHandler:
  *
- *   /login, /signup, /logout          our own accounts (password / GitHub / Google)
+ *   /login, /logout                   our own accounts (GitHub / Google sign-in; open registration)
  *   /auth/{github,google}/start       start an upstream login (GET; login mode)
  *   /auth/{github,google}/link        start an upstream login that links to the signed-in account (POST)
  *   /auth/{github,google}/callback    upstream redirect target
  *   /authorize                        MCP OAuth authorization: sign in, then consent, then completeAuthorization
- *   /account                          minimal account page (linked methods, password, admin invites/users)
+ *   /account                          account page (linked methods, usage, admin user list)
+ *   /account/delete                   permanently delete the account and all its data (POST)
  *   /edit, /edit/static/*             online editor (src/web/edit.ts; static files are Workers assets)
  *   /settings, /settings/import       memory mode, per-scope overrides, zip export / import (src/web/settings.ts)
  *   /api/fs/*, /api/export.zip, /api/import   file API of the editor (src/web/api.ts)
@@ -15,53 +16,36 @@
  *   /tos (terms + privacy, public), /privacy and /terms redirect to its sections
  */
 import { LOGO_SVG } from "./logo";
-import { legalPage } from "./legal";
+import { REPO_URL, legalPage } from "./legal";
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env";
 import {
   AccountError,
-  clearLoginFailures,
-  createInvite,
-  findIdentity,
+  deleteAccount,
+  purgeHistory,
+  resetMemories,
   linkIdentity,
   listIdentities,
-  listInvites,
   listUsers,
-  maybeBootstrapAdmin,
-  recordLoginFailure,
-  setPassword,
-  signUpWithInvite,
-  throttleWait,
-  touchIdentity,
+  signInOrSignUp,
   type ExternalProfile,
   type IdentityRow,
 } from "../store/accounts";
-import {
-  burnPasswordTime,
-  hmacSign,
-  isPlausibleEmail,
-  normalizeEmail,
-  passwordProblem,
-  randomToken,
-  signToken,
-  timingSafeEqualStr,
-  verifyPassword,
-  verifyToken,
-} from "./crypto";
+import { formatBytes, getUsage, quotaFromEnv } from "../store/quota";
+import { hmacSign, randomToken, signToken, timingSafeEqualStr, verifyToken } from "./crypto";
 import { handleApi } from "./api";
 import { editPage, serveSplitAsset, STATIC_PREFIX } from "./edit";
 import { CSS, appNav, csrfField, html, message, type Raw } from "./html";
 import {
   ConfigError,
   LOGIN_STATE_COOKIE,
-  SIGNUP_COOKIE,
+  SESSION_COOKIE,
   checkCsrf,
   clearCookie,
-  clientIp,
   csrfToken,
   currentSession,
-  endSession,
   htmlResponse,
+  endSession,
   parseCookies,
   publicOrigin,
   redirect,
@@ -77,10 +61,24 @@ import { UpstreamError, authorizeUrl, fetchProfile, isConfigured, type UpstreamP
 /** The scope we grant to MCP clients (one scope: full access to the user's own memory). */
 export const MCP_SCOPE = "memory";
 
-const PROVIDER_LABEL: Record<string, string> = { password: "Email + 密碼", github: "GitHub", google: "Google" };
+const PROVIDER_LABEL: Record<string, string> = { github: "GitHub", google: "Google" };
+
+/** What the user must type to confirm the destructive /account actions. */
+export const DELETE_CONFIRM_TEXT = "刪除帳號";
+export const PURGE_CONFIRM_TEXT = "清除歷史";
+export const RESET_CONFIRM_TEXT = "重置記憶";
+
+function dangerForm(csrf: string, action: string, confirm: string, label: string): Raw {
+  const id = `confirm-${action.split("/").pop()}`;
+  return html`<form method="post" action="${action}">
+    ${csrfField(csrf)}
+    <label for="${id}">請輸入「${confirm}」確認</label>
+    <input id="${id}" name="confirm" type="text" autocomplete="off" required>
+    <button type="submit" class="danger">${label}</button>
+  </form>`;
+}
 
 const LOGIN_STATE_TTL = 600;
-const SIGNUP_TTL = 900;
 
 interface LoginState {
   p: UpstreamProvider;
@@ -90,11 +88,6 @@ interface LoginState {
   next: string;
   mode: "login" | "link";
   uid?: string;
-}
-
-interface PendingSignup {
-  profile: ExternalProfile;
-  next: string;
 }
 
 function upstreamRedirectUri(env: Env, p: UpstreamProvider): string {
@@ -126,9 +119,9 @@ function str(form: FormData, name: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Pages
+// Login
 
-function loginPage(o: { csrf: string; next: string; error?: string; email?: string; env: Env; mcp: boolean }): Raw {
+function loginPage(o: { next: string; env: Env; mcp: boolean }): Raw {
   const q = `?next=${encodeURIComponent(o.next)}`;
   const gh = isConfigured(o.env, "github");
   const gg = isConfigured(o.env, "google");
@@ -137,164 +130,20 @@ function loginPage(o: { csrf: string; next: string; error?: string; email?: stri
 <h1>登入 Claude 記憶</h1>
 ${o.mcp ? html`<p class="muted">登入後, 會再請你確認是否允許應用程式存取你的記憶。</p>` : ""}
 <div class="card">
-  ${message({ error: o.error })}
-  <form method="post" action="/login">
-    ${csrfField(o.csrf)}
-    <input type="hidden" name="next" value="${o.next}">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="username" required value="${o.email ?? ""}">
-    <label for="password">密碼</label>
-    <input id="password" name="password" type="password" autocomplete="current-password" required>
-    <button type="submit">登入</button>
-  </form>
-  ${gh || gg ? html`<div class="sep">或</div>` : ""}
-  ${gh ? html`<a class="btn alt" href="/auth/github/start${q}">使用 GitHub 登入</a>` : ""}
+  ${gh ? html`<a class="btn" href="/auth/github/start${q}">使用 GitHub 登入</a>` : ""}
   ${gg ? html`<a class="btn alt" href="/auth/google/start${q}">使用 Google 登入</a>` : ""}
+  ${gh || gg ? "" : html`<p class="err" role="alert">目前沒有可用的登入方式 (伺服器尚未設定 GitHub / Google 登入)。</p>`}
+  <p class="muted">第一次登入會自動建立帳號。不同的登入方式不會依 email 自動合併; 要用多種方式登入同一個帳號, 請登入後在帳號頁綁定。</p>
 </div>
-<p class="muted">還沒有帳號? 需要管理員給的邀請碼: <a href="/signup${q}">用邀請碼註冊</a>。<br>
-忘記密碼: 用已綁定的 GitHub / Google 登入後, 在帳號頁重設密碼。</p>
-<p class="muted"><a href="/tos#terms">服務條款</a> · <a href="/tos#privacy">隱私權政策</a></p>`;
+<p class="muted">實驗性的個人專案, 歡迎 <a href="${REPO_URL}">fork 後自架</a>。登入即表示同意<a href="/tos#terms">服務條款</a>與<a href="/tos#privacy">隱私權政策</a>。</p>`;
 }
-
-function signupPage(o: { csrf: string; next: string; error?: string; pending: PendingSignup | null; email?: string }): Raw {
-  if (o.pending) {
-    const p = o.pending.profile;
-    return html`
-<h1>建立帳號</h1>
-<div class="card">
-  <p>你用 <strong>${PROVIDER_LABEL[p.provider]}</strong> 帳號 <strong>${p.display ?? p.email ?? p.subject}</strong> 登入, 但它還沒有對應的帳號。</p>
-  <p class="muted">本服務採邀請制。輸入管理員給你的邀請碼, 就會用這個登入方式建立新帳號 (不會依 email 合併既有帳號; 已有帳號請先登入, 再到帳號頁綁定)。</p>
-  ${message({ error: o.error })}
-  <form method="post" action="/signup">
-    ${csrfField(o.csrf)}
-    <input type="hidden" name="kind" value="oauth">
-    <label for="invite">邀請碼</label>
-    <input id="invite" name="invite" type="text" autocomplete="off" required>
-    <button type="submit">建立帳號</button>
-  </form>
-  <a class="btn alt" href="/login?next=${encodeURIComponent(o.next)}">取消</a>
-</div>`;
-  }
-  return html`
-<h1>用邀請碼註冊</h1>
-<div class="card">
-  ${message({ error: o.error })}
-  <form method="post" action="/signup">
-    ${csrfField(o.csrf)}
-    <input type="hidden" name="kind" value="password">
-    <input type="hidden" name="next" value="${o.next}">
-    <label for="invite">邀請碼</label>
-    <input id="invite" name="invite" type="text" autocomplete="off" required>
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" autocomplete="username" required value="${o.email ?? ""}">
-    <label for="password">密碼 (至少 10 個字元)</label>
-    <input id="password" name="password" type="password" autocomplete="new-password" required minlength="10">
-    <label for="password2">再輸入一次密碼</label>
-    <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="10">
-    <button type="submit">註冊</button>
-  </form>
-</div>
-<p class="muted">也可以先在<a href="/login?next=${encodeURIComponent(o.next)}">登入頁</a>用 GitHub 或 Google 登入, 系統會再請你輸入邀請碼。</p>`;
-}
-
-// ---------------------------------------------------------------------------
-// Password login / signup
 
 async function getLogin(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const next = safeNext(url.searchParams.get("next"));
   const s = await currentSession(request, env);
   if (s) return redirect(next);
-  const h = new Headers();
-  const csrf = await csrfToken(request, env, h);
-  return htmlResponse(request, "登入", loginPage({ csrf, next, env, mcp: next.startsWith("/authorize") }), { headers: h });
-}
-
-async function postLogin(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request);
-  if (!form || !(await checkCsrf(request, env, form))) return errorPage(request, "表單已過期", "請重新整理頁面後再試一次。", 403);
-  const next = safeNext(str(form, "next"));
-  const email = normalizeEmail(str(form, "email"));
-  const password = str(form, "password");
-  const ip = clientIp(request);
-  const h = new Headers();
-  const csrf = await csrfToken(request, env, h);
-  const fail = (error: string, status: number) =>
-    htmlResponse(request, "登入", loginPage({ csrf, next, env, error, email, mcp: next.startsWith("/authorize") }), { status, headers: h });
-
-  if (!email || !password || password.length > 1024) return fail("請輸入 email 和密碼。", 400);
-  const wait = await throttleWait(env.DB, email, ip);
-  if (wait > 0) return fail(`登入失敗次數過多, 請 ${Math.ceil(wait / 60000)} 分鐘後再試。`, 429);
-
-  const ident = await findIdentity(env.DB, "password", email);
-  let ok = false;
-  if (ident?.password_hash && ident.salt && ident.iterations) {
-    ok = await verifyPassword(password, { hash: ident.password_hash, salt: ident.salt, iterations: ident.iterations });
-  } else {
-    await burnPasswordTime(password);
-  }
-  if (!ok || !ident) {
-    await recordLoginFailure(env.DB, email, ip);
-    return fail("Email 或密碼錯誤。", 401);
-  }
-  await clearLoginFailures(env.DB, email, ip);
-  await touchIdentity(env.DB, ident.id);
-  const out = new Headers();
-  await startSession(env, out, ident.user_id, "password");
-  return redirect(next, out);
-}
-
-async function getSignup(request: Request, env: Env): Promise<Response> {
-  const url = new URL(request.url);
-  const pending = await verifyToken<PendingSignup & { exp: number }>(sessionSecret(env), "signup", parseCookies(request).get(SIGNUP_COOKIE));
-  const next = pending ? pending.next : safeNext(url.searchParams.get("next"));
-  const h = new Headers();
-  const csrf = await csrfToken(request, env, h);
-  return htmlResponse(request, "註冊", signupPage({ csrf, next, pending }), { headers: h });
-}
-
-async function postSignup(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request);
-  if (!form || !(await checkCsrf(request, env, form))) return errorPage(request, "表單已過期", "請重新整理頁面後再試一次。", 403);
-  const h = new Headers();
-  const csrf = await csrfToken(request, env, h);
-  const invite = str(form, "invite").trim();
-
-  if (str(form, "kind") === "oauth") {
-    const pending = await verifyToken<PendingSignup & { exp: number }>(sessionSecret(env), "signup", parseCookies(request).get(SIGNUP_COOKIE));
-    if (!pending) return errorPage(request, "登入已過期", "請重新用 GitHub / Google 登入。", 400);
-    const fail = (error: string, status: number) => htmlResponse(request, "建立帳號", signupPage({ csrf, next: pending.next, pending, error }), { status, headers: h });
-    if (!invite) return fail("請輸入邀請碼。", 400);
-    try {
-      const userId = await signUpWithInvite(env.DB, invite, pending.profile);
-      const out = new Headers();
-      clearCookie(out, SIGNUP_COOKIE);
-      await startSession(env, out, userId, pending.profile.provider);
-      return redirect(safeNext(pending.next), out);
-    } catch (e) {
-      if (e instanceof AccountError) return fail(e.message, 400);
-      throw e;
-    }
-  }
-
-  const next = safeNext(str(form, "next"));
-  const email = normalizeEmail(str(form, "email"));
-  const password = str(form, "password");
-  const fail = (error: string, status: number) => htmlResponse(request, "註冊", signupPage({ csrf, next, pending: null, error, email }), { status, headers: h });
-  if (!invite) return fail("請輸入邀請碼。", 400);
-  if (!isPlausibleEmail(email)) return fail("Email 格式不正確。", 400);
-  const problem = passwordProblem(password);
-  if (problem) return fail(problem, 400);
-  if (password !== str(form, "password2")) return fail("兩次輸入的密碼不一樣。", 400);
-  try {
-    const userId = await signUpWithInvite(env.DB, invite, { provider: "password", subject: email, email, name: email }, { password });
-    const out = new Headers();
-    await startSession(env, out, userId, "password");
-    return redirect(next, out);
-  } catch (e) {
-    if (e instanceof AccountError) return fail(e.message, 400);
-    throw e;
-  }
+  return htmlResponse(request, "登入", loginPage({ next, env, mcp: next.startsWith("/authorize") }));
 }
 
 async function postLogout(request: Request, env: Env): Promise<Response> {
@@ -369,20 +218,16 @@ async function getUpstreamCallback(request: Request, env: Env, p: UpstreamProvid
     return redirect(`/account?ok=linked`, h, 303);
   }
 
-  const ident = await findIdentity(env.DB, p, profile.subject);
-  if (ident) {
-    await touchIdentity(env.DB, ident.id);
-    await startSession(env, h, ident.user_id, p);
-    return redirect(st.next, h);
+  // Known identity → its account; unknown identity → a new account (open registration).
+  let userId: string;
+  try {
+    ({ userId } = await signInOrSignUp(env.DB, profile, { adminLogin: env.ADMIN_GITHUB_LOGIN }));
+  } catch (e) {
+    if (e instanceof AccountError) return errorPage(request, "登入失敗", e.message, 409, h, back);
+    throw e;
   }
-  const adminId = await maybeBootstrapAdmin(env.DB, profile, env.ADMIN_GITHUB_LOGIN);
-  if (adminId) {
-    await startSession(env, h, adminId, p);
-    return redirect(st.next, h);
-  }
-  // Unknown identity: ask for an invite code before creating anything.
-  setCookie(h, SIGNUP_COOKIE, await signToken(sessionSecret(env), "signup", { profile, next: st.next } as Record<string, unknown>, SIGNUP_TTL), SIGNUP_TTL);
-  return redirect("/signup", h);
+  await startSession(env, h, userId, p);
+  return redirect(st.next, h);
 }
 
 // ---------------------------------------------------------------------------
@@ -486,32 +331,24 @@ async function postAuthorize(request: Request, env: Env, oauth: OAuthHelpers): P
 const ERR_TEXT: Record<string, string> = {
   identity_taken: "這個登入方式已經綁定到另一個帳號, 不會自動合併。",
   provider_already_linked: "這個帳號已經綁定了同類型的登入方式。",
-  email_taken: "這個 email 已經被另一個帳號用於密碼登入。",
 };
-const OK_TEXT: Record<string, string> = { linked: "已綁定新的登入方式。", password: "密碼已更新。" };
+const OK_TEXT: Record<string, string> = { linked: "已綁定新的登入方式。" };
 
-async function accountPage(
-  request: Request,
-  env: Env,
-  s: CurrentSession,
-  o: { status?: number; error?: string; ok?: string; newInvite?: { code: string; expiresAt: string } } = {},
-): Promise<Response> {
+async function accountPage(request: Request, env: Env, s: CurrentSession, o: { status?: number; error?: string; ok?: string } = {}): Promise<Response> {
   const h = new Headers();
   const csrf = await csrfToken(request, env, h);
   const ids = await listIdentities(env.DB, s.user.id);
   const has = (p: string) => ids.some((i) => i.provider === p);
-  const pw = ids.find((i) => i.provider === "password");
-  const needCurrent = !!pw && s.method === "password";
   const admin = s.user.role === "admin";
   const users = admin ? await listUsers(env.DB) : [];
-  const invites = admin ? await listInvites(env.DB) : [];
-  const now = Date.now();
+  const usage = await getUsage(env.DB, s.user.id);
+  const quota = quotaFromEnv(env);
   const linkButton = (p: UpstreamProvider) =>
     !has(p) && isConfigured(env, p)
       ? html`<form method="post" action="/auth/${p}/link">${csrfField(csrf)}<button type="submit" class="alt">綁定 ${PROVIDER_LABEL[p]}</button></form>`
       : "";
   const idRow = (i: IdentityRow) =>
-    html`<tr><td>${PROVIDER_LABEL[i.provider]}</td><td>${i.display ?? i.email ?? i.provider_subject}</td><td>${i.created_at.slice(0, 10)}</td></tr>`;
+    html`<tr><td>${PROVIDER_LABEL[i.provider] ?? i.provider}</td><td>${i.display ?? i.email ?? i.provider_subject}</td><td>${i.created_at.slice(0, 10)}</td></tr>`;
 
   const body = html`
 ${appNav(csrf, "account")}
@@ -520,39 +357,17 @@ ${message({ error: o.error, ok: o.ok })}
 <div class="card">
   <p><strong>${s.user.display_name ?? s.user.email ?? s.user.id}</strong> ${admin ? html`<span class="muted">(管理員)</span>` : ""}</p>
   <p class="muted">MCP 連線網址: <code>${env.MCP_RESOURCE}</code></p>
+  <p class="muted">用量: ${usage.memories} / ${quota.maxMemories} 條記憶, ${formatBytes(usage.bytes)} / ${formatBytes(quota.maxBytes)} (不含 MEMORY.md 與版本紀錄)</p>
 </div>
 <h2>登入方式</h2>
 <div class="card">
   <table><thead><tr><th>方式</th><th>帳號</th><th>綁定日期</th></tr></thead><tbody>${ids.map(idRow)}</tbody></table>
   ${linkButton("github")}${linkButton("google")}
-</div>
-<h2>${pw ? "變更密碼" : "設定密碼登入"}</h2>
-<div class="card">
-  <form method="post" action="/account/password">
-    ${csrfField(csrf)}
-    ${pw ? html`<p class="muted">登入帳號: ${pw.email ?? pw.provider_subject}</p>` : html`<label for="email">Email (作為登入帳號)</label><input id="email" name="email" type="email" autocomplete="username" required value="${s.user.email ?? ""}">`}
-    ${needCurrent ? html`<label for="current">目前的密碼</label><input id="current" name="current" type="password" autocomplete="current-password" required>` : ""}
-    <label for="password">新密碼 (至少 10 個字元)</label>
-    <input id="password" name="password" type="password" autocomplete="new-password" required minlength="10">
-    <label for="password2">再輸入一次新密碼</label>
-    <input id="password2" name="password2" type="password" autocomplete="new-password" required minlength="10">
-    <button type="submit">${pw ? "變更密碼" : "設定密碼"}</button>
-  </form>
+  <p class="muted">綁定後, 用任何一種方式登入都會進到這個帳號。系統不會依 email 自動合併帳號。</p>
 </div>
 ${
   admin
     ? html`
-<h2>邀請碼</h2>
-<div class="card">
-  ${o.newInvite ? html`<p class="ok">新的邀請碼 (只顯示這一次, 7 天內有效, 可使用一次):</p><code class="code">${o.newInvite.code}</code>` : ""}
-  <form method="post" action="/account/invites">${csrfField(csrf)}<button type="submit">產生邀請碼</button></form>
-  ${invites.length ? html`<table><thead><tr><th>建立</th><th>到期</th><th>狀態</th></tr></thead><tbody>${invites.map(
-    (i) =>
-      html`<tr><td>${i.created_at.slice(0, 16).replace("T", " ")}</td><td>${i.expires_at.slice(0, 10)}</td><td>${
-        i.used_by ? `已使用 ${String(i.used_at ?? "").slice(0, 10)}` : Date.parse(i.expires_at) <= now ? "已過期" : "未使用"
-      }</td></tr>`,
-  )}</tbody></table>` : ""}
-</div>
 <h2>使用者</h2>
 <div class="card">
   <table><thead><tr><th>名稱</th><th>角色</th><th>登入方式</th><th>建立</th></tr></thead><tbody>${users.map(
@@ -565,7 +380,28 @@ ${
   )}</tbody></table>
 </div>`
     : ""
-}`;
+}
+<h2 id="danger">危險操作</h2>
+<p class="muted">以下操作都無法復原, 需要的話請先到<a href="/settings">設定頁</a>匯出 zip 備份。</p>
+<div class="card" id="purge-history">
+  <h3>清除全部歷史</h3>
+  <p class="warn">清除後, 任何記憶都無法再還原到先前的版本。</p>
+  <p>永久刪除所有記憶的版本紀錄, 以及已刪除 (forget) 的記憶與檔案。目前的記憶、索引與分工模式設定都保留不變。</p>
+  ${dangerForm(csrf, "/account/purge-history", PURGE_CONFIRM_TEXT, "清除全部歷史")}
+</div>
+<div class="card" id="reset-memories">
+  <h3>重置記憶</h3>
+  <p class="warn">清空後無法復原。</p>
+  <p>永久刪除這個帳號的全部記憶資料: 所有記憶 (含已刪除的)、版本紀錄、索引 (MEMORY.md) 與專案資料夾。帳號、登入方式、分工模式設定與已授權的應用程式都保留, connector 會繼續運作, 只是記憶變成空的。</p>
+  ${dangerForm(csrf, "/account/reset-memories", RESET_CONFIRM_TEXT, "重置記憶")}
+</div>
+<div class="card" id="delete">
+  <h3>刪除帳號</h3>
+  <p class="warn">刪除後無法復原。</p>
+  <p>會永久刪除這個帳號與它的所有資料: 所有記憶與版本紀錄 (包括已刪除記憶留下的版本)、資料夾、分工模式設定、綁定的登入方式、所有登入 session, 並撤銷所有已授權應用程式 (claude.ai、Claude Code 等) 的存取權。</p>
+  ${admin ? html`<p class="muted">你是管理員: 刪除後網站暫時沒有管理員; 之後第一個以 <code>ADMIN_GITHUB_LOGIN</code> 設定的 GitHub 帳號登入的人會重新成為管理員。</p>` : ""}
+  ${dangerForm(csrf, "/account/delete", DELETE_CONFIRM_TEXT, "永久刪除我的帳號")}
+</div>`;
   return htmlResponse(request, "帳號", body, { status: o.status, headers: h, wide: true });
 }
 
@@ -578,55 +414,65 @@ async function getAccount(request: Request, env: Env): Promise<Response> {
   return accountPage(request, env, s, { error: err ? (ERR_TEXT[err] ?? "操作失敗。") : undefined, ok: ok ? OK_TEXT[ok] : undefined });
 }
 
-async function postPassword(request: Request, env: Env): Promise<Response> {
+/** CSRF + session + typed confirmation for the destructive /account actions. */
+async function confirmedAction(request: Request, env: Env, confirm: string): Promise<{ s: CurrentSession } | { response: Response }> {
   const form = await formOf(request);
-  if (!form || !(await checkCsrf(request, env, form))) return errorPage(request, "表單已過期", "請重新整理頁面後再試一次。", 403, undefined, "/account");
+  if (!form || !(await checkCsrf(request, env, form))) return { response: errorPage(request, "表單已過期", "請重新整理頁面後再試一次。", 403, undefined, "/account") };
   const s = await currentSession(request, env);
-  if (!s) return redirect("/login?next=/account", undefined, 303);
-  const ids = await listIdentities(env.DB, s.user.id);
-  const pw = ids.find((i) => i.provider === "password");
-  const fail = (error: string, status = 400) => accountPage(request, env, s, { error, status });
-
-  const password = str(form, "password");
-  const problem = passwordProblem(password);
-  if (problem) return fail(problem);
-  if (password !== str(form, "password2")) return fail("兩次輸入的密碼不一樣。");
-
-  // A session that was established with the password must prove the current one;
-  // a session from a linked GitHub/Google login may reset it (the "forgot password" path).
-  if (pw && s.method === "password") {
-    const email = pw.provider_subject;
-    const ip = clientIp(request);
-    if ((await throttleWait(env.DB, email, ip)) > 0) return fail("嘗試次數過多, 請稍後再試。", 429);
-    const ok = !!(pw.password_hash && pw.salt && pw.iterations) &&
-      (await verifyPassword(str(form, "current"), { hash: pw.password_hash!, salt: pw.salt!, iterations: pw.iterations! }));
-    if (!ok) {
-      await recordLoginFailure(env.DB, email, ip);
-      return fail("目前的密碼不正確。", 401);
-    }
+  if (!s) return { response: redirect("/login?next=/account", undefined, 303) };
+  if (str(form, "confirm").trim() !== confirm) {
+    return { response: await accountPage(request, env, s, { status: 400, error: `沒有執行: 請在確認欄輸入「${confirm}」。` }) };
   }
-  let email: string | null = null;
-  if (!pw) {
-    email = normalizeEmail(str(form, "email"));
-    if (!isPlausibleEmail(email)) return fail("Email 格式不正確。");
-  }
-  try {
-    await setPassword(env.DB, s.user.id, password, email);
-  } catch (e) {
-    if (e instanceof AccountError) return fail(e.message);
-    throw e;
-  }
-  return redirect("/account?ok=password", undefined, 303);
+  return { s };
 }
 
-async function postInvite(request: Request, env: Env): Promise<Response> {
-  const form = await formOf(request);
-  if (!form || !(await checkCsrf(request, env, form))) return errorPage(request, "表單已過期", "請重新整理頁面後再試一次。", 403, undefined, "/account");
-  const s = await currentSession(request, env);
-  if (!s) return redirect("/login?next=/account", undefined, 303);
-  if (s.user.role !== "admin") return errorPage(request, "沒有權限", "只有管理員可以產生邀請碼。", 403, undefined, "/account");
-  const inv = await createInvite(env.DB, s.user.id);
-  return accountPage(request, env, s, { newInvite: inv });
+function resultPage(request: Request, title: string, lines: string[]): Response {
+  return htmlResponse(
+    request,
+    title,
+    html`<div class="card"><h1>${title}</h1><ul>${lines.map((l) => html`<li>${l}</li>`)}</ul>
+<a class="btn alt" href="/account">回到帳號頁</a> <a class="btn alt" href="/edit">開啟線上編輯</a></div>`,
+  );
+}
+
+async function postPurgeHistory(request: Request, env: Env): Promise<Response> {
+  const c = await confirmedAction(request, env, PURGE_CONFIRM_TEXT);
+  if ("response" in c) return c.response;
+  const n = await purgeHistory(env.DB, c.s.user.id);
+  return resultPage(request, "已清除全部歷史", [`刪除了 ${n.versions} 個舊版本`, `刪除了 ${n.deletedFiles} 個已刪除的檔案`, "目前的記憶保持不變。"]);
+}
+
+async function postResetMemories(request: Request, env: Env): Promise<Response> {
+  const c = await confirmedAction(request, env, RESET_CONFIRM_TEXT);
+  if ("response" in c) return c.response;
+  const n = await resetMemories(env.DB, c.s.user.id);
+  return resultPage(request, "已重置記憶", [
+    `刪除了 ${n.memories} 條記憶`,
+    `刪除了 ${n.deletedFiles} 個已刪除的檔案`,
+    `刪除了 ${n.versions} 個舊版本`,
+    "帳號、登入方式、分工模式與已授權的應用程式都保留。",
+  ]);
+}
+
+async function postDeleteAccount(request: Request, env: Env): Promise<Response> {
+  const c = await confirmedAction(request, env, DELETE_CONFIRM_TEXT);
+  if ("response" in c) return c.response;
+  const s = c.s;
+  const oauth = env.OAUTH_PROVIDER;
+  if (!oauth) throw new Error("OAUTH_PROVIDER helpers missing");
+  await deleteAccount(env.DB, oauth, s.user.id);
+  const h = new Headers();
+  clearCookie(h, SESSION_COOKIE);
+  return htmlResponse(
+    request,
+    "帳號已刪除",
+    html`<img class="brandlogo" src="/favicon.svg" alt="" width="64" height="64">
+<div class="card"><h1>帳號已刪除</h1>
+<p>你的帳號與所有資料已永久刪除, 已授權的應用程式也無法再存取。</p>
+<p class="muted">如果 claude.ai 或 Claude Code 裡還有這個 connector, 可以把它移除。</p>
+<a class="btn alt" href="/login">回到登入頁</a></div>`,
+    { headers: h },
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -675,12 +521,12 @@ async function route(request: Request, env: Env, path: string, m: string): Promi
     if (API_PATHS.has(path) || path.startsWith("/api/fs/")) return handleApi(request, env, path, m);
     if (path === "/settings") return m === "POST" ? postSettings(request, env, await formOf(request)) : m === "GET" ? getSettings(request, env) : notAllowed();
     if (path === "/settings/import" && m === "POST") return postImport(request, env);
-    if (path === "/login") return m === "POST" ? postLogin(request, env) : m === "GET" ? getLogin(request, env) : notAllowed();
-    if (path === "/signup") return m === "POST" ? postSignup(request, env) : m === "GET" ? getSignup(request, env) : notAllowed();
+    if (path === "/login") return m === "GET" || m === "HEAD" ? getLogin(request, env) : notAllowed();
     if (path === "/logout" && m === "POST") return postLogout(request, env);
     if (path === "/account" && m === "GET") return getAccount(request, env);
-    if (path === "/account/password" && m === "POST") return postPassword(request, env);
-    if (path === "/account/invites" && m === "POST") return postInvite(request, env);
+    if (path === "/account/delete") return m === "POST" ? postDeleteAccount(request, env) : notAllowed();
+    if (path === "/account/purge-history") return m === "POST" ? postPurgeHistory(request, env) : notAllowed();
+    if (path === "/account/reset-memories") return m === "POST" ? postResetMemories(request, env) : notAllowed();
 
     const up = /^\/auth\/(github|google)\/(start|link|callback)$/.exec(path);
     if (up) {

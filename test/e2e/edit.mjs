@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // End-to-end tests for the online editor (/edit, /api/fs/*, zip export / import) and the
 // settings page (/settings), against real `wrangler dev` (local D1 + static assets built by
-// scripts/build-edit.mjs). Users sign up with seeded invite codes and a password.
+// scripts/build-edit.mjs). Users sign up by signing in with the fake GitHub provider.
 //
 // The browser smoke test (Playwright + Chromium) runs when `playwright` can be loaded and
 // Chromium starts; otherwise it is skipped with a message.
@@ -14,43 +14,46 @@ import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { Browser, TEST_SESSION_SECRET, inputValue, migrate, seedInvites, startWrangler, stop, workDir } from "./lib.mjs";
+import { startFakeProvider } from "./fake-provider.mjs";
+import { Browser, TEST_SESSION_SECRET, fakeProviderConfig, inputValue, migrate, oauthLogin, providerVars, startWrangler, stop, workDir } from "./lib.mjs";
 
 const PORT = 8931;
+const FAKE_PORT = 8933;
+const FAKE = `http://127.0.0.1:${FAKE_PORT}`;
 const BASE = `http://127.0.0.1:${PORT}`;
 const RESOURCE = `${BASE}/mcp`;
 const VSCODE_VERSION = "1.149.0";
 const X = { "x-requested-with": "memory-editor" };
-const INVITES = { alice: "seed-invite-edit-alice-01", bob: "seed-invite-edit-bob-0002" };
-const PASSWORD = "correct horse battery";
+const USERS = {
+  alice: { id: 31001, login: "alice-gh", name: "Alice", email: "alice@example.com" },
+  bob: { id: 31002, login: "bob-gh", name: "Bob", email: "bob@example.com" },
+};
 
 const work = workDir();
 const persist = join(work, "state");
 migrate(persist);
-seedInvites(persist, Object.values(INVITES));
 
 let w;
+let fake;
 const alice = new Browser();
 const bob = new Browser();
 
 before(async () => {
-  w = await startWrangler({ port: PORT, persist, vars: { MCP_RESOURCE: RESOURCE, DEV_AUTH: 0, SESSION_SECRET: TEST_SESSION_SECRET } });
+  fake = await startFakeProvider(fakeProviderConfig(FAKE_PORT, BASE));
+  w = await startWrangler({ port: PORT, persist, vars: { MCP_RESOURCE: RESOURCE, DEV_AUTH: 0, SESSION_SECRET: TEST_SESSION_SECRET, ...providerVars(FAKE) } });
   for (const [b, who] of [
     [alice, "alice"],
     [bob, "bob"],
   ]) {
-    const page = await b.go(`${BASE}/signup`);
-    const csrf = inputValue(page.text, "csrf");
-    const r = await b.go(`${BASE}/signup`, {
-      method: "POST",
-      form: { csrf, kind: "password", invite: INVITES[who], email: `${who}@example.com`, password: PASSWORD, password2: PASSWORD, next: "/account" },
-    });
+    const r = await oauthLogin(b, BASE, fake, "github", USERS[who]);
     assert.equal(r.res.status, 200, r.text);
+    assert.equal(new URL(r.url).pathname, "/account");
   }
 });
 
 after(async () => {
   await stop(w);
+  await fake?.close();
   rmSync(work, { recursive: true, force: true });
 });
 
@@ -101,7 +104,7 @@ describe("e2e edit: pages and headers", () => {
     const cfg = JSON.parse(inputDataSettings(html));
     assert.deepEqual(cfg.workbench.folderUri, { scheme: "memory", authority: "", path: "/" });
     assert.equal(cfg.vscodeBase, `/edit/static/vscode-${VSCODE_VERSION}`);
-    assert.match(cfg.workbench.windowIndicator.tooltip, /alice@example\.com/);
+    assert.match(cfg.workbench.windowIndicator.tooltip, /Alice/);
     assert.equal(cfg.workbench.windowIndicator.command, "workbench.view.extension.claude-memory");
   });
 
@@ -359,10 +362,9 @@ describe("e2e edit: VS Code workbench in Chromium", () => {
         if (m.type() === "error" && /Content Security Policy|Refused to/.test(m.text())) errors.push(m.text());
       });
       page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      fake.state.github = USERS.alice;
       await page.goto(`${BASE}/login?next=/edit`);
-      await page.fill("#email", "alice@example.com");
-      await page.fill("#password", PASSWORD);
-      await Promise.all([page.waitForURL(`${BASE}/edit`), page.click("button[type=submit]")]);
+      await Promise.all([page.waitForURL(`${BASE}/edit`), page.click("text=使用 GitHub 登入")]);
 
       const row = (name) => page.locator(`.explorer-folders-view .monaco-list-row[aria-label^="${name}"]`);
       await row("global").waitFor({ timeout: 90_000 });
@@ -445,10 +447,9 @@ describe("e2e edit: sidebar and status bar in Chromium", () => {
       const ctx = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
       page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      fake.state.github = USERS.alice;
       await page.goto(`${BASE}/login?next=/edit`);
-      await page.fill("#email", "alice@example.com");
-      await page.fill("#password", PASSWORD);
-      await Promise.all([page.waitForURL(`${BASE}/edit`), page.click("button[type=submit]")]);
+      await Promise.all([page.waitForURL(`${BASE}/edit`), page.click("text=使用 GitHub 登入")]);
       const row = (name) => page.locator(`.explorer-folders-view .monaco-list-row[aria-label^="${name}"]`);
       await row("projects").waitFor({ timeout: 90_000 });
 
@@ -520,7 +521,7 @@ describe("e2e edit: sidebar and status bar in Chromium", () => {
       assert.match(text, /帳號資訊/);
       assert.match(text, /Email: alice@example\.com/);
       assert.match(text, /角色: 使用者/);
-      assert.match(text, /登入方式: 密碼/);
+      assert.match(text, /登入方式: GitHub/);
       assert.match(text, /記憶數量: 共 \d+ 個/);
       const [tab] = await Promise.all([ctx.waitForEvent("page"), dialog.locator(".monaco-button", { hasText: "開啟帳號頁" }).click()]);
       await tab.waitForLoadState();

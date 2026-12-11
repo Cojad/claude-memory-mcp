@@ -55,9 +55,15 @@
   "vars": {
     // Canonical MCP endpoint: OAuth resource / token audience; its origin is the issuer.
     "MCP_RESOURCE": "https://memory.cojad.com/mcp",
+    // GitHub login (recommended): client id here, GH_OAUTH_CLIENT_SECRET as a secret.
     "GITHUB_CLIENT_ID": "Ov23lil7JWnC0ZLznlYg",
+    // Google login (optional; remove this line or leave the secret unset to hide Google login).
     "GOOGLE_CLIENT_ID": "1034944724929-fqeirdrt79eb19ugjmi35987us8jmpo0.apps.googleusercontent.com",
     // First GitHub sign-in with this login (case-insensitive) becomes admin while no admin exists.
-    "ADMIN_GITHUB_LOGIN": "Cojad"
+    "ADMIN_GITHUB_LOGIN": "Cojad",
+    // Per-account quotas (registration is open): live memory files, and their total bytes
+    // (MEMORY.md and version history not counted). Defaults: 2000 and 10 MB.
+    "MAX_MEMORIES_PER_USER": "2000",
+    "MAX_TOTAL_BYTES_PER_USER": "10485760"
   }
 }

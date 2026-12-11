@@ -36,12 +36,39 @@ export const sha256Hex = (s) => createHash("sha256").update(s).digest("hex");
 export const b64url = (buf) => Buffer.from(buf).toString("base64url");
 export const randomToken = (n = 16) => b64url(randomBytes(n));
 
-/** Insert invite codes directly into D1 (test seeding; there is no HTTP backdoor). */
-export function seedInvites(persist, codes, createdBy = "e2e-seed") {
-  const now = new Date();
-  const exp = new Date(now.getTime() + 7 * 864e5).toISOString();
-  const values = codes.map((c) => `('${sha256Hex(c)}', '${createdBy}', '${now.toISOString()}', '${exp}')`).join(", ");
-  sql(persist, `INSERT INTO invites (code_hash, created_by, created_at, expires_at) VALUES ${values}`);
+// Fake GitHub / Google (test/e2e/fake-provider.mjs): client ids as in wrangler.jsonc, test secrets.
+export const GITHUB_CLIENT_ID = "e2e-github-client-id";
+export const GOOGLE_CLIENT_ID = "e2e-google-client-id.apps.googleusercontent.com";
+export const GH_SECRET = "e2e-gh-secret";
+export const GOOGLE_SECRET = "e2e-google-secret";
+
+/** Options for startFakeProvider, for a Worker served at `base`. */
+export function fakeProviderConfig(port, base) {
+  return {
+    port,
+    github: { clientId: GITHUB_CLIENT_ID, clientSecret: GH_SECRET, redirectUri: `${base}/auth/github/callback` },
+    google: { clientId: GOOGLE_CLIENT_ID, clientSecret: GOOGLE_SECRET, redirectUri: `${base}/auth/google/callback` },
+  };
+}
+
+/** Worker vars that point GitHub / Google login at the fake provider. */
+export function providerVars(fakeBase, { google = true } = {}) {
+  return {
+    GITHUB_CLIENT_ID,
+    GH_OAUTH_CLIENT_SECRET: GH_SECRET,
+    GITHUB_AUTHORIZE_URL: `${fakeBase}/gh/authorize`,
+    GITHUB_TOKEN_URL: `${fakeBase}/gh/token`,
+    GITHUB_API_URL: `${fakeBase}/gh/api`,
+    ...(google
+      ? { GOOGLE_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET: GOOGLE_SECRET, GOOGLE_AUTHORIZE_URL: `${fakeBase}/google/auth`, GOOGLE_TOKEN_URL: `${fakeBase}/google/token` }
+      : { GOOGLE_CLIENT_ID: "" }),
+  };
+}
+
+/** Sign in (or sign up) through the fake provider as `user`. */
+export async function oauthLogin(browser, base, fake, provider, user, next = "/account") {
+  fake.state[provider] = user;
+  return browser.go(`${base}/auth/${provider}/start?next=${encodeURIComponent(next)}`);
 }
 
 /**

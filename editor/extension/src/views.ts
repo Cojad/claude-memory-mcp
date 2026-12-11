@@ -52,7 +52,7 @@ const MODE_HELP: Record<Mode, string> = {
   local_first: "照原生方式寫本機自動記憶; 只有明確說「存到雲端」或屬於偏好與工作方式時才存到雲端。",
 };
 const TYPE_LABEL: Record<string, string> = { user: "使用者", feedback: "回饋 / 偏好", project: "專案", reference: "參考資料" };
-const PROVIDER_LABEL: Record<string, string> = { password: "密碼", github: "GitHub", google: "Google" };
+const PROVIDER_LABEL: Record<string, string> = { github: "GitHub", google: "Google" };
 
 export const localTime = (iso: string) => new Date(iso).toLocaleString("zh-TW", { hour12: false });
 export const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -143,12 +143,13 @@ class QuickProvider extends Provider<vscode.TreeItem> {
   getChildren(): vscode.TreeItem[] {
     const cmd = (command: string, title: string) => ({ command, title });
     return [
-      item("帳號", { icon: "account", description: "/account・新分頁", command: cmd("memory.openAccount", "帳號"), tooltip: "在新分頁開啟帳號頁 (登入方式、密碼、邀請碼)" }),
+      item("帳號", { icon: "account", description: "/account・新分頁", command: cmd("memory.openAccount", "帳號"), tooltip: "在新分頁開啟帳號頁 (登入方式、用量)" }),
       item("設定", { icon: "settings-gear", description: "/settings・新分頁", command: cmd("memory.openSettings", "設定"), tooltip: "在新分頁開啟設定頁 (分工模式、匯出匯入)" }),
       item("匯出 zip", { icon: "cloud-download", description: "下載整個記憶樹", command: cmd("memory.exportZip", "匯出 zip"), tooltip: "下載 zip (與本機相同的目錄結構)" }),
       item("匯入 zip", { icon: "cloud-upload", description: "設定頁・新分頁", command: cmd("memory.importZip", "匯入 zip"), tooltip: "在新分頁開啟設定頁的匯入區塊" }),
       item("重新整理", { icon: "refresh", description: "重新讀取伺服器", command: cmd("memory.refresh", "重新整理"), tooltip: "重新讀取檔案樹、內容與側邊欄 (在別的環境改過記憶時使用)" }),
       item("登出", { icon: "sign-out", command: cmd("memory.logout", "登出"), tooltip: "登出並回到登入頁" }),
+      item("危險操作", { icon: "warning", description: "/account・新分頁", command: cmd("memory.openDanger", "危險操作"), tooltip: "在新分頁開啟帳號頁的危險操作: 清除全部歷史、重置記憶、刪除帳號 (都需要輸入確認文字)" }),
     ];
   }
 }

@@ -5,7 +5,7 @@
 讓 **Claude Code 雲端環境**、本機 Claude Code CLI 與 claude.ai 聊天共用同一份「Claude 記憶」的遠端 MCP server。可以自架在自己的 Cloudflare 帳號上。
 
 - 記憶以原生 Claude Code 記憶檔的格式儲存, 可以在線上 VS Code 直接瀏覽與編輯
-- 作者自己的實例: `https://memory.cojad.com` (邀請制, 不對外開放註冊)。以下說明以它為例, 自架時換成你的網域 (見 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節)
+- **實驗性的個人專案**。作者的實例 `https://memory.cojad.com` 開放試用: 用 GitHub 或 Google 登入就會自動建立帳號 (每個帳號有用量上限, 不保證不中斷)。長期使用建議 **fork 後自架**在自己的 Cloudflare 帳號 (見第 7 節與 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節)。以下說明以 `memory.cojad.com` 為例, 自架時換成你的網域
 - MIT 授權
 
 > 本專案是社群作品, 不是 Anthropic 官方專案, 與 Anthropic 沒有隸屬或背書關係。「Claude」是 Anthropic 的商標。
@@ -106,9 +106,11 @@ metadata:
 ### 2.5 安全與資料保護
 
 - **拒收秘密**: 所有寫入 (MCP、線上編輯器、匯入) 都會檢查; 偵測到 token (GitHub、AWS、Anthropic、OpenAI、Slack、Stripe、Google、npm)、私鑰、JWT、網址內的帳密、`password=…` 這類寫法或高亂度長字串就拒絕寫入。commit hash、UUID 不會被誤擋。
-- **版本紀錄**: 每次修改都保留舊版本, 刪除是軟刪除, 都能還原。
+- **版本紀錄**: 每次修改都保留舊版本, 刪除是軟刪除, 都能還原 (直到你在 `/account` 清除全部歷史)。
 - **索引上限**: `MEMORY.md` 遵守原生上限 (200 行、約 25KB、每行約 150 字元), 超出時提示執行整理。
-- **帳號**: 帳號密碼、GitHub、Google 三種登入, 可綁定在同一個帳號; 邀請制註冊; 不依 email 自動合併帳號; 每個帳號的資料互相隔離。
+- **帳號**: 只用 GitHub 或 Google 登入 (不使用、也不儲存密碼), 兩者可綁定在同一個帳號; 開放註冊, 沒有邀請碼, 第一次登入就建立帳號; 不依 email 自動合併帳號; 每個帳號的資料互相隔離。
+- **用量上限**: 因為開放註冊, 每個帳號最多 2000 條記憶、總共 10 MB (不含 `MEMORY.md` 與版本紀錄; 單檔另有大小限制)。所有寫入路徑 (MCP `remember` / `import_memory_files`、線上編輯器、zip 匯入) 都會檢查, 超過時以中文錯誤拒絕寫入; 更新既有記憶或把它改小永遠可以。自架時可在 `wrangler.jsonc` 的 `MAX_MEMORIES_PER_USER`、`MAX_TOTAL_BYTES_PER_USER` 調整。
+- **自己清除資料**: `/account` 的「危險操作」可以清除全部歷史 (版本紀錄與已刪除的記憶)、重置全部記憶 (帳號與 connector 保留), 或永久刪除帳號 (所有資料一起刪除, 並撤銷所有已授權應用程式的 token)。都要輸入確認文字, 無法復原。
 
 ## 3. 線上 VS Code (`/edit`)
 
@@ -124,7 +126,7 @@ metadata:
 
 左側活動列的書本圖示 (或左下角的「Claude 記憶」) 打開側邊欄, 有四個區塊:
 
-- **快速操作**: 帳號、設定、匯出 zip、匯入 zip (都在新分頁開啟)、重新整理、登出 (回到登入頁)。
+- **快速操作**: 帳號、設定、匯出 zip、匯入 zip (都在新分頁開啟)、重新整理、登出 (回到登入頁)、危險操作 (在新分頁開啟帳號頁的清除歷史 / 重置記憶 / 刪除帳號; 編輯器與 MCP 都不能直接執行這些操作)。
 - **目前檔案**: 目前編輯中記憶的名稱、分類、scope、說明、最後修改時間、目前版本, 以及相關記憶 (`[[連結]]`, 先找同一個 scope 再找 global; 點一下開啟)。
 - **版本紀錄**: 目前檔案的各個版本 (「第 N 版・時間」, 目前的版本標「目前」)。點一個版本與目前內容並排比對; 右邊的還原按鈕會先確認再還原 (還原本身也會留下新版本)。存檔、還原、切換檔案時自動更新。
 - **分工模式**: 本機 Claude Code CLI 的分工模式 (split / mcp_only / local_first) 與各專案的覆寫; 點一下就能變更、新增或移除, 立即生效 (與 `/settings`、MCP `set_preferences` 是同一份設定)。
@@ -149,6 +151,7 @@ metadata:
 | `記憶: 匯入 zip` | `Memory: Import (zip)` | 在新分頁開啟設定頁的匯入區塊 |
 | `記憶: 開啟設定頁` | `Memory: Open Settings Page` | 在新分頁開啟 `/settings` |
 | `記憶: 開啟帳號頁` | `Memory: Open Account Page` | 在新分頁開啟 `/account` |
+| `記憶: 開啟危險操作 (清除歷史、重置記憶、刪除帳號)` | `Memory: Open Danger Zone (Purge History, Reset, Delete Account)` | 在新分頁開啟 `/account#danger` (要在網頁上輸入確認文字才會執行) |
 | `記憶: 顯示帳號資訊` | `Memory: Show Account Info` | 顯示帳號資訊 |
 | `記憶: 變更分工模式` | `Memory: Change Memory Mode` | 變更預設分工模式 |
 | `記憶: 新增專案覆寫` | `Memory: Add Project Override` | 讓某個專案用不同的分工模式 |
@@ -160,7 +163,7 @@ metadata:
 
 ### claude.ai 聊天
 
-1. claude.ai → Settings → Connectors → **Add custom connector**: 名稱 `claude-memory`, URL `https://memory.cojad.com/mcp`, 登入並同意授權。
+1. claude.ai → Settings → Connectors → **Add custom connector**: 名稱 `claude-memory`, URL `https://memory.cojad.com/mcp`, 用 GitHub 或 Google 登入 (第一次登入會自動建立帳號) 並同意授權。
 2. (建議) 在 claude.ai 個人偏好加上:
    ```
    你可以使用 claude-memory connector 作為跨環境記憶:
@@ -189,13 +192,13 @@ metadata:
 
 | 頁面 | 用途 |
 |---|---|
-| `/login` | 登入 (帳號密碼 / GitHub / Google) |
+| `/login` | 用 GitHub / Google 登入; 第一次登入自動建立帳號 |
 | `/edit` | 線上 VS Code |
 | `/settings` | 本機記憶分工模式 (全域與各專案)、zip 匯出匯入 |
-| `/account` | 綁定登入方式、設定或重設密碼; 管理員可產生邀請碼 (7 天有效、單次使用)、查看使用者 |
+| `/account` | 綁定登入方式、查看用量; 危險操作: 清除全部歷史、重置記憶、刪除帳號; 管理員可查看使用者 |
 | `/tos` | 服務條款與隱私權政策 (中英, 公開; `/privacy` 轉到隱私權段落) |
 
-忘記密碼: 用已綁定的 GitHub / Google 登入, 到 `/account` 設定新密碼。
+要用 GitHub 和 Google 登入同一個帳號: 先用其中一個登入, 再到 `/account` 綁定另一個 (系統不會依 email 自動合併)。
 
 ## 5. Plugin 指令
 
@@ -219,14 +222,20 @@ metadata:
 - **尚未實測**: 本機 CLI 與 plugin 在 Windows 上的實際運作。
 - **離線備份暫停**: 公開 repo 的 Actions artifact 任何人都能下載, 所以每週 D1 備份 workflow 已暫停, 改成加密前只靠 Cloudflare D1 Time Travel (見 `doc/DEPLOY.md` 第 5 節)。
 - **回滾不還原資料表**: 回滾 Worker 版本不會撤銷已套用的 D1 migration。
+- **實驗性的公開實例**: `memory.cojad.com` 由個人維運, 開放試用但不保證服務與資料; 重要記憶請定期匯出 zip, 或自架。
+- **只能用 GitHub / Google 登入**: 2026-12-11 起移除帳號密碼登入; 先前只用密碼登入的帳號無法再登入。
+- **刪除單條記憶會留下版本紀錄**: 要徹底清掉, 在 `/account` 清除全部歷史或刪除帳號。
 
 ## 7. 自架
 
+本專案是實驗性的個人專案, 最穩妥的用法是 fork 後部署到自己的 Cloudflare 帳號 (免費方案即可)。
+
 1. Fork 本 repo。
-2. 依 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節修改 `wrangler.jsonc` (Cloudflare account、網域、OAuth Client ID、管理員 GitHub 帳號)。
-3. 建立 GitHub OAuth App 與 Google OAuth 用戶端, 在 repo 設定四個 secrets (`CLOUDFLARE_API_TOKEN`、`GH_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CLIENT_SECRET`、`SESSION_SECRET`)。
-4. Push 到 `main`, GitHub Actions 會自動建立 D1 / KV、套用 migration 並部署。
-5. 用管理員 GitHub 帳號登入, 再於 `/account` 產生邀請碼給其他人。
+2. 依 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節修改 `wrangler.jsonc` (Cloudflare account、網域、OAuth Client ID、管理員 GitHub 帳號、用量上限)。
+3. 建立 GitHub OAuth App (建議, 幾分鐘就好); Google 登入是選用的, 要先完成 Google Cloud 的 OAuth 同意畫面設定與發布, 步驟較長 (見 DEPLOY.md 第 2 節)。
+4. 在 repo 設定 secrets: 必要的 `CLOUDFLARE_API_TOKEN`、`SESSION_SECRET`, 以及 `GH_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CLIENT_SECRET` 至少一個 (沒設的登入方式會自動隱藏)。
+5. Push 到 `main`, GitHub Actions 會自動建立 D1 / KV、套用 migration 並部署。
+6. 用 `ADMIN_GITHUB_LOGIN` 設定的 GitHub 帳號登入, 成為管理員 (可在 `/account` 查看使用者)。註冊是開放的: 任何人用 GitHub / Google 登入就會建立帳號; 目前沒有關閉註冊的設定, 每個帳號受第 2.5 節的用量上限限制。
 
 架構與本機開發見 [`doc/DEVELOPMENT.md`](doc/DEVELOPMENT.md)。
 

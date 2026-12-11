@@ -12,7 +12,8 @@ env:
   WRANGLER_SEND_METRICS: "false"
 
 jobs:
-  # Fails within seconds (in parallel with the tests) if a required repo secret is missing.
+  # Fails within seconds (in parallel with the tests) if a required repo secret is missing:
+  # CLOUDFLARE_API_TOKEN, SESSION_SECRET and at least one of the GitHub / Google secrets.
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -25,14 +26,20 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
         run: |
           missing=()
-          for name in CLOUDFLARE_API_TOKEN GH_OAUTH_CLIENT_SECRET GOOGLE_OAUTH_CLIENT_SECRET SESSION_SECRET; do
+          for name in CLOUDFLARE_API_TOKEN SESSION_SECRET; do
             if [ -z "${!name}" ]; then missing+=("$name"); fi
           done
+          if [ -z "$GH_OAUTH_CLIENT_SECRET" ] && [ -z "$GOOGLE_OAUTH_CLIENT_SECRET" ]; then
+            missing+=("GH_OAUTH_CLIENT_SECRET or GOOGLE_OAUTH_CLIENT_SECRET")
+          fi
           if [ ${#missing[@]} -gt 0 ]; then
             echo "::error::Missing repo secrets: ${missing[*]}. Set them in GitHub: Settings > Secrets and variables > Actions (see doc/DEPLOY.md)."
             exit 1
           fi
-          echo "All required repo secrets are set."
+          for name in GH_OAUTH_CLIENT_SECRET GOOGLE_OAUTH_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then echo "::warning::$name is not set: that login will not be offered (see doc/DEPLOY.md)."; fi
+          done
+          echo "Required repo secrets are set."
 
   test:
     uses: ./.github/workflows/ci.yml

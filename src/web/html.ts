@@ -35,15 +35,17 @@ main{max-width:30rem;margin:0 auto;padding:2rem 1rem 3rem}
 main.wide{max-width:46rem}
 h1{font-size:1.4rem;margin:0 0 1rem}
 h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+h3{font-size:1rem;margin:0 0 .5rem}
 h1 small{font-size:.6em;font-weight:500;color:var(--muted)}
 .card li{margin:.3rem 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.25rem;margin:0 0 1rem}
 label{display:block;font-weight:600;margin:.75rem 0 .25rem}
-input[type=email],input[type=password],input[type=text]{width:100%;padding:.65rem .75rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
+input[type=email],input[type=text]{width:100%;padding:.65rem .75rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
 input:focus{outline:2px solid var(--accent);outline-offset:1px}
 .check{display:flex;gap:.5rem;align-items:center;font-weight:normal}
 button,.btn{display:block;width:100%;margin-top:1rem;padding:.7rem 1rem;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);font:inherit;font-weight:600;text-align:center;text-decoration:none;cursor:pointer}
 .btn.alt,button.alt{background:transparent;color:var(--fg);border-color:var(--line)}
+button.danger{background:var(--err);border-color:var(--err);color:#fff}
 .row{display:flex;gap:.75rem}.row>*{flex:1}
 .muted{color:var(--muted);font-size:.9rem}
 .err{color:var(--err);font-weight:600}.ok{color:var(--ok);font-weight:600}.warn{color:var(--warn);font-weight:600}

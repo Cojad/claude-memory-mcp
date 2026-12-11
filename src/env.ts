@@ -17,10 +17,15 @@ export interface Env {
   MCP_RESOURCE: string;
 
   // --- vars (non-secret)
-  GITHUB_CLIENT_ID: string;
-  GOOGLE_CLIENT_ID: string;
+  /** GitHub OAuth App client id. GitHub login is offered only when this and GH_OAUTH_CLIENT_SECRET are set. */
+  GITHUB_CLIENT_ID?: string;
+  /** Google OAuth client id (optional). Google login is offered only when this and GOOGLE_OAUTH_CLIENT_SECRET are set. */
+  GOOGLE_CLIENT_ID?: string;
   /** GitHub login that becomes admin on first sign-in while no admin exists. */
   ADMIN_GITHUB_LOGIN?: string;
+  /** Per-account quotas (src/store/quota.ts); numbers or numeric strings, defaults when unset. */
+  MAX_MEMORIES_PER_USER?: string | number;
+  MAX_TOTAL_BYTES_PER_USER?: string | number;
 
   // --- secrets (wrangler secret put, from GitHub repo secrets at deploy time)
   GH_OAUTH_CLIENT_SECRET?: string;

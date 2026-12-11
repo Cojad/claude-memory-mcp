@@ -7,7 +7,6 @@ import { page, securityHeaders, type Raw } from "./html";
 export const SESSION_COOKIE = "__Host-session";
 export const CSRF_COOKIE = "__Host-csrf";
 export const LOGIN_STATE_COOKIE = "__Host-login-state";
-export const SIGNUP_COOKIE = "__Host-signup";
 
 export class ConfigError extends Error {}
 
@@ -64,10 +63,6 @@ export function safeNext(v: unknown, fallback = "/account"): string {
   if (typeof v !== "string" || v.length === 0 || v.length > 4096) return fallback;
   if (!v.startsWith("/") || v.startsWith("//") || v.startsWith("/\\") || /[\u0000-\u001f]/.test(v)) return fallback;
   return v;
-}
-
-export function clientIp(request: Request): string {
-  return request.headers.get("CF-Connecting-IP") ?? request.headers.get("X-Real-IP") ?? "unknown";
 }
 
 // ---------------------------------------------------------------------------

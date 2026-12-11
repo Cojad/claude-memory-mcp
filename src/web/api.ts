@@ -15,12 +15,14 @@
  *   POST /api/fs/restore                       { path, version } → like write
  *   GET  /api/export.zip                       whole tree, native layout
  *   POST /api/import?overwrite=true            body: the zip (application/zip) → { results, counts }
- *   GET  /api/me                               → { displayName, email, role, providers, createdAt, counts: { global, projects: { scope: n } } }
+ *   GET  /api/me                               → { displayName, email, role, providers, createdAt, counts: { global, projects: { scope: n } },
+ *                                                  usage: { memories, bytes, quota: { maxMemories, maxBytes } } }
  *   GET  /api/preferences                      → { mode, overrides: [{ scope, mode }], scopes, updatedAt }
  *   PUT  /api/preferences                      { mode? } | { scope, scopeMode } | { scope, remove: true } → like GET
  *   POST /api/logout                           ends the web session (clears the cookie) → { ok, location }
  *
- * Errors: { error: code, message, errors?: [{ field, message }] } with 400/401/403/404/409/422.
+ * Errors: { error: code, message, errors?: [{ field, message }] } with 400/401/403/404/409/413/422
+ * (413 "quota": the account's quota, src/store/quota.ts, would be exceeded).
  * CSRF: every non-GET request must carry `X-Requested-With: memory-editor` (a custom
  * header cannot be sent cross-site without a CORS preflight, which we never answer) and,
  * when the browser sends Origin, it must be our own origin.
@@ -29,6 +31,7 @@ import type { Env } from "../env";
 import { listIdentities } from "../store/accounts";
 import { FS_ERROR_STATUS, FsError, MemoryFs, type ImportReport } from "../store/fs";
 import { MemoryStore, StoreError, resolveScope } from "../store/memories";
+import { getUsage, quotaFromEnv } from "../store/quota";
 import { MEMORY_MODES, getPreferences, setPreferences, type MemoryMode, type Preferences } from "../store/preferences";
 import { GLOBAL_SCOPE } from "../memory/types";
 import { currentSession, endSession, publicOrigin, type CurrentSession } from "./http";
@@ -130,10 +133,11 @@ async function putPreferences(request: Request, env: Env, s: CurrentSession): Pr
   return json(await preferencesBody(env, s.user.id, await setPreferences(env.DB, s.user.id, update)));
 }
 
-/** GET /api/me: basic account info. Never password hashes, session ids or provider tokens. */
+/** GET /api/me: basic account info. Never session ids or provider tokens. */
 async function getMe(env: Env, s: CurrentSession): Promise<Response> {
   const ids = await listIdentities(env.DB, s.user.id);
   const scopes = await new MemoryStore(env.DB, s.user.id).listScopes();
+  const usage = await getUsage(env.DB, s.user.id);
   const projects: Record<string, number> = {};
   let global = 0;
   for (const x of scopes) {
@@ -147,6 +151,7 @@ async function getMe(env: Env, s: CurrentSession): Promise<Response> {
     providers: [...new Set(ids.map((i) => i.provider))],
     createdAt: s.user.created_at,
     counts: { global, projects, total: scopes.reduce((a, x) => a + x.count, 0) },
+    usage: { ...usage, quota: quotaFromEnv(env) },
   });
 }
 
@@ -157,7 +162,7 @@ export async function handleApi(request: Request, env: Env, path: string, method
   if (mutating && (request.headers.get(API_CSRF_HEADER) !== API_CSRF_VALUE || !sameOrigin(request, env))) {
     return fail(403, "csrf", "請求來源不正確 (缺少 X-Requested-With 標頭或來源不符)。");
   }
-  const fs = new MemoryFs(env.DB, s.user.id);
+  const fs = new MemoryFs(env.DB, s.user.id, undefined, quotaFromEnv(env));
   const q = new URL(request.url).searchParams;
 
   if (path === "/api/me") return method === "GET" ? getMe(env, s) : fail(405, "method_not_allowed", "Method Not Allowed");

@@ -13,12 +13,12 @@
 
 `deploy.yml` 的步驟:
 
-1. **preflight** (與測試平行): 檢查 repo secrets 是否都有設定, 缺的會列出名稱後失敗 (不印出值)。
+1. **preflight** (與測試平行): 檢查 repo secrets (不印出值)。`CLOUDFLARE_API_TOKEN`、`SESSION_SECRET` 必要; `GH_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CLIENT_SECRET` 至少要有一個, 缺的那個只會警告 (該登入方式會隱藏)。
 2. **test**: 呼叫 `ci.yml`, 全部通過才往下。
 3. **deploy** (`concurrency: deploy-production`, 同時只跑一個, 後來的排隊不取消):
    1. `scripts/deploy/ensure-resources.mjs`: 用 Cloudflare API 依名稱找 D1 `claude-memory` 與 KV `claude-memory-oauth`, 沒有就建立, 再把真正的 id 寫進 CI 工作目錄裡的 `wrangler.jsonc` (不 commit)。重跑不會重複建立。
    2. `wrangler d1 migrations apply DB --remote`: 先套 migration 再部署新程式碼, 所以 migration 要向下相容 (只加欄位/表, 不刪改舊程式還在用的東西)。
-   3. `scripts/deploy/write-secrets.mjs` 把三個 Worker secret 寫成 JSON 暫存檔 (權限 600, 步驟結束即刪除), `wrangler deploy --secrets-file` 讓程式碼與 secret 在同一個版本一起生效。版本會標上 commit 短 sha (`--tag`) 與 run id (`--message`), 回滾時好辨認。
+   3. `scripts/deploy/write-secrets.mjs` 把有設定的 Worker secret 寫成 JSON 暫存檔 (沒設的選用 secret 略過並警告) (權限 600, 步驟結束即刪除), `wrangler deploy --secrets-file` 讓程式碼與 secret 在同一個版本一起生效。版本會標上 commit 短 sha (`--tag`) 與 run id (`--message`), 回滾時好辨認。
    4. `scripts/deploy/health-check.mjs`: 輪詢自訂網域 (`wrangler.jsonc` 的 `vars.MCP_RESOURCE` 的 origin) 與 workers.dev 網址, 都要回 `{"ok":true}`, 且不帶 token 的 `/mcp` 要回 401。第一次掛 Custom Domain 時憑證可能要幾分鐘, 最多等 15 分鐘。結果表格寫在該次 run 的 Summary。
 
 ### 線上編輯器的靜態檔
@@ -31,14 +31,34 @@
 
 在 GitHub repo → Settings → Secrets and variables → Actions 設定 (不要貼進對話):
 
-| repo secret | 寫進 Worker 的名稱 | 說明 |
-|---|---|---|
-| `CLOUDFLARE_API_TOKEN` | (不寫進 Worker) | 部署用 |
-| `GH_OAUTH_CLIENT_SECRET` | `GH_OAUTH_CLIENT_SECRET` | GitHub OAuth App 的 client secret |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | `GOOGLE_OAUTH_CLIENT_SECRET` | Google OAuth client secret |
-| `SESSION_SECRET` | `SESSION_SECRET` | `openssl rand -hex 32` 產生 |
+| repo secret | 寫進 Worker 的名稱 | 必要? | 說明 |
+|---|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | (不寫進 Worker) | 必要 | 部署用 |
+| `SESSION_SECRET` | `SESSION_SECRET` | 必要 | `openssl rand -hex 32` 產生 |
+| `GH_OAUTH_CLIENT_SECRET` | `GH_OAUTH_CLIENT_SECRET` | 與 Google 至少一個 (建議) | GitHub OAuth App 的 client secret |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | `GOOGLE_OAUTH_CLIENT_SECRET` | 選用 | Google OAuth 用戶端的 client secret |
 
 對應表在 `scripts/deploy/write-secrets.mjs` 的 `SECRET_MAP`。Cloudflare account ID 不是秘密, 寫在 `wrangler.jsonc` 的 `account_id`, workflow 與部署腳本都從那裡讀。
+
+一個登入方式只有在 `wrangler.jsonc` 的 client ID (`GITHUB_CLIENT_ID` / `GOOGLE_CLIENT_ID`) **和**對應的 secret 都有設定時才會出現在登入頁; 缺一個就隱藏, `/auth/<provider>/start` 回 503。注意 `wrangler deploy --secrets-file` 是累加的: 從 repo 刪掉 secret 不會刪掉 Worker 上已經存在的值, 要停用某個登入方式時, 刪掉 `wrangler.jsonc` 的 client ID (或在 Cloudflare 後台刪掉該 secret)。
+
+### GitHub 登入 (建議)
+
+GitHub → Settings → Developer settings → OAuth Apps → New OAuth App:
+- Homepage URL: `https://<你的網域>`
+- Authorization callback URL: `https://<你的網域>/auth/github/callback`
+- 建立後把 Client ID 寫進 `wrangler.jsonc` 的 `vars.GITHUB_CLIENT_ID`, 產生 client secret 存成 repo secret `GH_OAUTH_CLIENT_SECRET`。
+
+設定完馬上就能用, 任何 GitHub 帳號都能登入 (開放註冊)。
+
+### Google 登入 (選用, 準備時間較長)
+
+Google 要先完成設定與審核才能公開使用, 第一次自架建議先只用 GitHub:
+
+1. 在 [Google Cloud Console](https://console.cloud.google.com/) 建立 (或選擇) 一個專案。
+2. **OAuth 同意畫面 / Branding** (Google Auth Platform): 應用程式名稱、支援 email、應用程式首頁, 以及**隱私權政策與服務條款網址** (要在你的網域上; 本專案提供 `https://<你的網域>/privacy` 與 `https://<你的網域>/terms`, 轉到 `/tos` 的對應段落), 授權網域填你的網域。Audience 選 External; scope 只需要 `openid`、`email`、`profile`。
+3. **Clients** → 建立 OAuth 用戶端 ID, 類型「網頁應用程式」, 已授權的重新導向 URI: `https://<你的網域>/auth/google/callback`。Client ID 寫進 `vars.GOOGLE_CLIENT_ID`, client secret 存成 repo secret `GOOGLE_OAUTH_CLIENT_SECRET`。
+4. **發布狀態**: 新的應用程式在「測試」(Testing) 模式, 只有加進「測試使用者」名單的 Google 帳號能登入, 其他人會被 Google 擋下。要讓任何人登入, 要「發布應用程式」(In production); Google 可能要求驗證 (品牌資訊、網域擁有權, 依 scope 而定), 審核可能需要幾天。在那之前可以只開放測試使用者, 或先不設 Google secret (登入頁會自動隱藏 Google)。
 
 Cloudflare API token 權限 (只限這個帳號):
 - Account: **Workers Scripts: Edit**、**D1: Edit**、**Workers KV Storage: Edit**
@@ -68,14 +88,14 @@ Cloudflare API token 權限 (只限這個帳號):
 1. **D1 Time Travel** (內建、一直開著): 短期誤刪、誤改的主要還原手段, 見上。
 2. **`backup.yml`** (**目前暫停**): 離開 Cloudflare 的備份, 存成 Actions artifact 30 天。
 
-> **暫停原因 (2026-12-11)**: repo 準備公開, 而公開 repo 的 Actions artifact 任何人都能下載, 這份備份含有全部記憶、密碼雜湊與 session。檔案已移到 `.github/workflows-disabled/`。重新啟用前要先改成「加密後再上傳」(金鑰放 repo secret) 或上傳到私人儲存 (例如 R2), 再移回 `.github/workflows/`。在那之前靠 D1 Time Travel。
+> **暫停原因 (2026-12-11)**: repo 準備公開, 而公開 repo 的 Actions artifact 任何人都能下載, 這份備份含有全部記憶、帳號資料與 session (舊備份還可能有密碼雜湊)。檔案已移到 `.github/workflows-disabled/`。重新啟用前要先改成「加密後再上傳」(金鑰放 repo secret) 或上傳到私人儲存 (例如 R2), 再移回 `.github/workflows/`。在那之前靠 D1 Time Travel。
 
 為什麼不是單純 `wrangler d1 export`: Cloudflare 文件寫明 D1 export 不支援含有 virtual table 的資料庫, 而我們的 `memory_fts` 是 FTS5 virtual table。文件說的是「資料庫含有 virtual table」就不支援, 所以不能指望 `--no-schema` / `--table` 繞過 (沒有線上資料庫可實測, 未驗證)。所以 `scripts/deploy/backup-d1.mjs` 依序:
 - 先試 `wrangler d1 export --remote` → `d1-export.sql` (如果 Cloudflare 之後支援了, 這份可以直接 `wrangler d1 execute --file` 還原);
 - 失敗就試 `--compatibility sqlite3_cli_only` → `d1-export-sqlite3.sql` (sqlite3 `.dump` 格式, 含 virtual table, 可以用本機 `sqlite3` 開, 但不能直接匯入 D1);
 - 一定會做: 用 D1 query API 讀出 `sqlite_master` 與每個實體表的全部資料 → `tables.json`。這份失敗才算備份失敗。FTS5 表與它的 shadow table 不備份: `memory_fts` 是從 `files` / `memory_index` 衍生的索引, 還原後由應用程式重建。
 
-匯出期間 D1 可能短暫無法服務查詢, 所以排在台灣時間週二凌晨。artifact 裡有密碼雜湊、session 等資料; private repo 只有協作者能下載, **public repo 任何人都能下載**, 所以公開前已暫停。
+匯出期間 D1 可能短暫無法服務查詢, 所以排在台灣時間週二凌晨。artifact 裡有帳號、session 等資料; private repo 只有協作者能下載, **public repo 任何人都能下載**, 所以公開前已暫停。
 
 還原 (目前是手動): 從 `tables.json` 產生 INSERT 語句, 對新的空資料庫套完 migration 後匯入, 再重建 FTS 索引。需要時再補 `scripts/deploy/restore-d1.mjs`。
 
@@ -100,17 +120,21 @@ gh api repos/Cojad/claude-memory-mcp/actions/jobs/<job_id>/logs | tail -100
 
 ## 7. 自架 (fork 後部署到自己的 Cloudflare)
 
-所有與部署相關的設定都集中在 `wrangler.jsonc`, workflow 與部署腳本都從它讀取:
+本專案是實驗性的個人專案, 鼓勵 fork 後自架。所有與部署相關的設定都集中在 `wrangler.jsonc`, workflow 與部署腳本都從它讀取:
 
 | 欄位 | 改成 |
 |---|---|
 | `account_id` | 你的 Cloudflare account ID |
 | `routes[0].pattern` | 你的網域, 例如 `memory.example.com` (該網域的 zone 要在同一個 Cloudflare 帳號) |
 | `vars.MCP_RESOURCE` | `https://<你的網域>/mcp` (健康檢查與 OAuth metadata 都以它為準) |
-| `vars.GITHUB_CLIENT_ID` | 你的 GitHub OAuth App Client ID (callback: `https://<你的網域>/auth/github/callback`) |
-| `vars.GOOGLE_CLIENT_ID` | 你的 Google OAuth 用戶端 ID (重新導向 URI: `https://<你的網域>/auth/google/callback`) |
-| `vars.ADMIN_GITHUB_LOGIN` | 你的 GitHub 帳號; 第一次用它登入的帳號會成為管理員 |
+| `vars.GITHUB_CLIENT_ID` | 你的 GitHub OAuth App Client ID (見第 2 節) |
+| `vars.GOOGLE_CLIENT_ID` | 你的 Google OAuth 用戶端 ID; 不用 Google 登入就刪掉這一行 |
+| `vars.ADMIN_GITHUB_LOGIN` | 你的 GitHub 帳號; 沒有管理員時, 第一個用它登入的帳號會成為管理員 |
+| `vars.MAX_MEMORIES_PER_USER` | 每個帳號的記憶數量上限 (預設 2000) |
+| `vars.MAX_TOTAL_BYTES_PER_USER` | 每個帳號的記憶總大小上限, bytes (預設 10485760 = 10 MB; 不含 `MEMORY.md` 與版本紀錄) |
 
-接著在 fork 的 repo 設定第 2 節的四個 repo secrets, push 到 `main` 即自動建立 D1、KV、套用 migration 並部署。不需要 GitHub 或 Google 登入時, 不設對應的 secret 即可 (登入頁會隱藏該按鈕), 但 preflight 目前要求四個都存在, 可先填任意值。
+建議的最小設定是 **只用 GitHub 登入**: 設 `CLOUDFLARE_API_TOKEN`、`SESSION_SECRET`、`GH_OAUTH_CLIENT_SECRET` 三個 repo secret, push 到 `main` 即自動建立 D1、KV、套用 migration 並部署。Google 登入之後再依第 2 節加上。
 
-測試 (`test/e2e/auth.mjs`) 裡寫的網域與 Client ID 只是測試資料, 不影響部署。
+註冊是開放的: 任何人用你設定的登入方式登入都會建立帳號, 每個帳號受上面的用量上限限制。使用者可以在 `/account` 自行清除歷史、重置記憶或刪除帳號。管理員刪除自己的帳號後, 下一個以 `ADMIN_GITHUB_LOGIN` 登入的人會重新成為管理員。
+
+測試 (`test/e2e/`) 裡寫的網域與 Client ID 只是測試資料, 不影響部署。

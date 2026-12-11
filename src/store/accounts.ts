@@ -1,18 +1,21 @@
 /**
- * Accounts: users, login identities, invites, password-login throttling and web
- * sessions (migration 0002). All rules about who may get an account live here:
+ * Accounts: users, login identities, web sessions and account deletion (migrations 0002,
+ * 0004). All rules about who may get an account live here:
  *
+ * - Sign-in is GitHub or Google only (password login was removed in migration 0004).
  * - An identity (provider + subject) belongs to exactly one user; a user has at most
  *   one identity per provider.
- * - Accounts are never linked by email. A new identity creates a new account (with
- *   an invite, or as bootstrap admin) or is linked explicitly from a signed-in session.
+ * - Registration is open: the first sign-in of an unknown identity creates a new account.
+ * - Accounts are never linked by email. A new identity creates a new account, or is
+ *   linked explicitly from a signed-in session.
  * - The first GitHub sign-in whose login equals ADMIN_GITHUB_LOGIN (case-insensitive)
  *   becomes the admin, but only while no admin exists.
  */
-import { hashPassword, randomToken, sha256Hex, type PasswordHash } from "../web/crypto";
+import type { GrantSummary, ListOptions, ListResult } from "@cloudflare/workers-oauth-provider";
+import { randomToken, sha256Hex } from "../web/crypto";
 
-export type Provider = "password" | "github" | "google";
-export const PROVIDERS: readonly Provider[] = ["password", "github", "google"];
+export type Provider = "github" | "google";
+export const PROVIDERS: readonly Provider[] = ["github", "google"];
 
 export interface UserRow {
   id: string;
@@ -29,14 +32,11 @@ export interface IdentityRow {
   provider_subject: string;
   email: string | null;
   display: string | null;
-  password_hash: string | null;
-  salt: string | null;
-  iterations: number | null;
   created_at: string;
   last_login_at: string | null;
 }
 
-/** What an external provider (or the password form) tells us about the person. */
+/** What an external provider tells us about the person. */
 export interface ExternalProfile {
   provider: Provider;
   subject: string;
@@ -48,12 +48,7 @@ export interface ExternalProfile {
 
 export class AccountError extends Error {
   constructor(
-    readonly code:
-      | "invite_invalid"
-      | "identity_taken"
-      | "provider_already_linked"
-      | "email_taken"
-      | "not_found",
+    readonly code: "identity_taken" | "provider_already_linked" | "not_found",
     message: string,
   ) {
     super(message);
@@ -99,30 +94,18 @@ export async function touchIdentity(db: D1Database, id: number, now: Now = syste
   await db.prepare(`UPDATE identities SET last_login_at = ? WHERE id = ?`).bind(now().toISOString(), id).run();
 }
 
-function identityInsert(db: D1Database, userId: string, p: ExternalProfile, pw: PasswordHash | null, at: string): D1PreparedStatement {
+function identityInsert(db: D1Database, userId: string, p: ExternalProfile, at: string): D1PreparedStatement {
   return db
-    .prepare(
-      `INSERT INTO identities (user_id, provider, provider_subject, email, display, password_hash, salt, iterations, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(userId, p.provider, p.subject, p.email ?? null, p.display ?? null, pw?.hash ?? null, pw?.salt ?? null, pw?.iterations ?? null, at);
+    .prepare(`INSERT INTO identities (user_id, provider, provider_subject, email, display, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+    .bind(userId, p.provider, p.subject, p.email ?? null, p.display ?? null, at);
 }
 
 function isUniqueViolation(e: unknown): boolean {
   return /UNIQUE constraint failed/i.test(String((e as Error)?.message ?? e));
 }
 
-/**
- * Create a user with a first identity. Must be called only after the caller decided
- * the person may sign up (valid invite claimed, or bootstrap admin).
- */
-async function createUserWithIdentity(
-  db: D1Database,
-  p: ExternalProfile,
-  role: "admin" | "user",
-  pw: PasswordHash | null,
-  now: Now,
-): Promise<string> {
+/** Create a user with a first identity (one D1 batch). */
+async function createUserWithIdentity(db: D1Database, p: ExternalProfile, role: "admin" | "user", now: Now): Promise<string> {
   const userId = crypto.randomUUID();
   const at = now().toISOString();
   try {
@@ -130,7 +113,7 @@ async function createUserWithIdentity(
       db
         .prepare(`INSERT INTO users (id, display_name, email, role, created_at) VALUES (?, ?, ?, ?, ?)`)
         .bind(userId, p.name ?? p.display ?? p.email ?? null, p.email ?? null, role, at),
-      identityInsert(db, userId, p, pw, at),
+      identityInsert(db, userId, p, at),
     ]);
   } catch (e) {
     if (isUniqueViolation(e)) throw new AccountError("identity_taken", "這個登入方式已經屬於另一個帳號。");
@@ -139,45 +122,35 @@ async function createUserWithIdentity(
   return userId;
 }
 
-/**
- * Bootstrap rule: a GitHub identity whose login equals `adminLogin` (case-insensitive)
- * becomes the admin, if no admin exists yet. Returns the new user id, or null if the
- * rule does not apply (the caller then asks for an invite code).
- */
-export async function maybeBootstrapAdmin(db: D1Database, p: ExternalProfile, adminLogin: string | undefined, now: Now = systemNow): Promise<string | null> {
-  if (p.provider !== "github" || !adminLogin || !p.display) return null;
-  if (p.display.toLowerCase() !== adminLogin.trim().toLowerCase()) return null;
-  if (await hasAdmin(db)) return null;
-  return createUserWithIdentity(db, p, "admin", null, now);
+/** True if this profile is the bootstrap admin (see the module comment). */
+async function isBootstrapAdmin(db: D1Database, p: ExternalProfile, adminLogin: string | undefined): Promise<boolean> {
+  if (p.provider !== "github" || !adminLogin?.trim() || !p.display) return false;
+  if (p.display.toLowerCase() !== adminLogin.trim().toLowerCase()) return false;
+  return !(await hasAdmin(db));
 }
 
 /**
- * Sign up with an invite code: the invite is claimed atomically first, then the
- * account is created; if creation fails the invite is released again.
+ * Sign in with an external identity: an existing identity signs in to its account; an
+ * unknown identity creates a new account (open registration). Never matches by email.
  */
-export async function signUpWithInvite(
+export async function signInOrSignUp(
   db: D1Database,
-  code: string,
   p: ExternalProfile,
-  opts: { password?: string; now?: Now } = {},
-): Promise<string> {
+  opts: { adminLogin?: string; now?: Now } = {},
+): Promise<{ userId: string; created: boolean }> {
   const now = opts.now ?? systemNow;
-  if (p.provider === "password") {
-    // A password identity's subject is the email; refuse a second account with it.
-    if (await findIdentity(db, "password", p.subject)) throw new AccountError("email_taken", "這個 email 已經註冊過。");
-  } else if (await findIdentity(db, p.provider, p.subject)) {
-    throw new AccountError("identity_taken", "這個登入方式已經屬於另一個帳號。");
+  const existing = await findIdentity(db, p.provider, p.subject);
+  if (existing) {
+    await touchIdentity(db, existing.id, now);
+    return { userId: existing.user_id, created: false };
   }
-  const pw = opts.password !== undefined ? await hashPassword(opts.password) : null;
-  const claimId = `pending:${crypto.randomUUID()}`;
-  const claimed = await claimInvite(db, code, claimId, now);
-  if (!claimed) throw new AccountError("invite_invalid", "邀請碼無效、已使用或已過期。");
+  const role = (await isBootstrapAdmin(db, p, opts.adminLogin)) ? "admin" : "user";
   try {
-    const userId = await createUserWithIdentity(db, p, "user", pw, now);
-    await db.prepare(`UPDATE invites SET used_by = ? WHERE code_hash = ? AND used_by = ?`).bind(userId, claimed, claimId).run();
-    return userId;
+    return { userId: await createUserWithIdentity(db, p, role, now), created: true };
   } catch (e) {
-    await db.prepare(`UPDATE invites SET used_by = NULL, used_at = NULL WHERE code_hash = ? AND used_by = ?`).bind(claimed, claimId).run();
+    // Two first sign-ins of the same identity racing: the loser signs in to the winner's account.
+    const again = e instanceof AccountError ? await findIdentity(db, p.provider, p.subject) : null;
+    if (again) return { userId: again.user_id, created: false };
     throw e;
   }
 }
@@ -192,116 +165,129 @@ export async function linkIdentity(db: D1Database, userId: string, p: ExternalPr
   const own = await db.prepare(`SELECT 1 AS x FROM identities WHERE user_id = ? AND provider = ?`).bind(userId, p.provider).first();
   if (own) throw new AccountError("provider_already_linked", "這個帳號已經綁定了同類型的登入方式。");
   try {
-    await identityInsert(db, userId, p, null, now().toISOString()).run();
+    await identityInsert(db, userId, p, now().toISOString()).run();
   } catch (e) {
     if (isUniqueViolation(e)) throw new AccountError("identity_taken", "這個登入方式已經綁定到另一個帳號。");
     throw e;
   }
 }
 
+// ---------------------------------------------------------------------------
+// Account deletion
+
+/** The part of workers-oauth-provider's OAuthHelpers that account deletion needs. */
+export interface GrantRevoker {
+  listUserGrants(userId: string, options?: ListOptions): Promise<ListResult<GrantSummary>>;
+  revokeGrant(grantId: string, userId: string): Promise<void>;
+}
+
+/** Revoke every OAuth grant (and with it every access / refresh token) of a user. */
+export async function revokeAllGrants(oauth: GrantRevoker, userId: string): Promise<number> {
+  // List everything first, then revoke: KV listings are eventually consistent, so
+  // re-listing after deletes could show the same grants again.
+  const ids = new Set<string>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 100; page++) {
+    const r = await oauth.listUserGrants(userId, { limit: 1000, ...(cursor ? { cursor } : {}) });
+    for (const g of r.items) ids.add(g.id);
+    cursor = r.cursor;
+    if (!cursor) break;
+  }
+  for (const id of ids) await oauth.revokeGrant(id, userId);
+  return ids.size;
+}
+
+/** Statements that delete every piece of memory data of a user (children first: D1 enforces foreign keys). */
+function memoryDataDeletes(db: D1Database, userId: string): D1PreparedStatement[] {
+  const del = (sql: string) => db.prepare(sql).bind(userId);
+  return [
+    del(`DELETE FROM memory_fts WHERE rowid IN (SELECT id FROM memory_index WHERE user_id = ?)`),
+    del(`DELETE FROM memory_index WHERE user_id = ?`),
+    del(`DELETE FROM file_versions WHERE user_id = ?`),
+    del(`DELETE FROM file_versions WHERE file_id IN (SELECT id FROM files WHERE user_id = ?)`),
+    del(`DELETE FROM files WHERE user_id = ?`),
+    del(`DELETE FROM directories WHERE user_id = ?`),
+  ];
+}
+
 /**
- * Set (or change) the password of a signed-in user. If the user has no password
- * identity yet, one is created with `email` as its login.
+ * Permanently delete a user and everything stored for them in D1, in one batch (one
+ * transaction): derived search data, memory files and all their versions, folders,
+ * preferences, web sessions, login identities and the user row. OAuth grants live in KV:
+ * revoke them first with revokeAllGrants (see deleteAccount).
  */
-export async function setPassword(db: D1Database, userId: string, password: string, email: string | null, now: Now = systemNow): Promise<void> {
-  const pw = await hashPassword(password);
-  const current = await db.prepare(`SELECT id FROM identities WHERE user_id = ? AND provider = 'password'`).bind(userId).first<{ id: number }>();
-  if (current) {
-    await db
-      .prepare(`UPDATE identities SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?`)
-      .bind(pw.hash, pw.salt, pw.iterations, current.id)
-      .run();
-    return;
-  }
-  if (!email) throw new AccountError("not_found", "需要 email 才能設定密碼登入。");
-  const taken = await findIdentity(db, "password", email);
-  if (taken) throw new AccountError("email_taken", "這個 email 已經被另一個帳號用於密碼登入。");
-  try {
-    await identityInsert(db, userId, { provider: "password", subject: email, email }, pw, now().toISOString()).run();
-  } catch (e) {
-    if (isUniqueViolation(e)) throw new AccountError("email_taken", "這個 email 已經被另一個帳號用於密碼登入。");
-    throw e;
-  }
+export async function deleteUserData(db: D1Database, userId: string): Promise<void> {
+  const del = (sql: string) => db.prepare(sql).bind(userId);
+  await db.batch([
+    ...memoryDataDeletes(db, userId),
+    del(`DELETE FROM preferences WHERE user_id = ?`),
+    del(`DELETE FROM web_sessions WHERE user_id = ?`),
+    del(`DELETE FROM identities WHERE user_id = ?`),
+    del(`DELETE FROM users WHERE id = ?`),
+  ]);
 }
 
-// ---------------------------------------------------------------------------
-// Invites
-
-export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
-
-export async function createInvite(db: D1Database, createdBy: string, now: Now = systemNow): Promise<{ code: string; expiresAt: string }> {
-  const code = randomToken(16);
-  const t = now();
-  const expiresAt = new Date(t.getTime() + INVITE_TTL_MS).toISOString();
-  await db
-    .prepare(`INSERT INTO invites (code_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?)`)
-    .bind(await sha256Hex(code.trim()), createdBy, t.toISOString(), expiresAt)
-    .run();
-  return { code, expiresAt };
+export interface PurgeCounts {
+  /** Rows removed from the version history. */
+  versions: number;
+  /** Soft-deleted (forgotten) files removed for good. */
+  deletedFiles: number;
 }
 
-/** Atomically mark an unused, unexpired invite as used. Returns its hash, or null. */
-async function claimInvite(db: D1Database, code: string, usedBy: string, now: Now): Promise<string | null> {
-  const hash = await sha256Hex(code.trim());
-  const at = now().toISOString();
-  const r = await db
-    .prepare(`UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ? AND used_by IS NULL AND expires_at > ?`)
-    .bind(usedBy, at, hash, at)
-    .run();
-  return r.meta.changes === 1 ? hash : null;
+/**
+ * 清除全部歷史: delete the whole version history and every soft-deleted file (forgotten
+ * memories, deleted files) for good. Live files, the index and preferences are kept, so
+ * afterwards only the current state exists. One D1 batch.
+ */
+export async function purgeHistory(db: D1Database, userId: string): Promise<PurgeCounts> {
+  const del = (sql: string) => db.prepare(sql).bind(userId, userId);
+  const r = await db.batch([
+    db.prepare(`DELETE FROM file_versions WHERE user_id = ?`).bind(userId),
+    // Index / FTS rows of paths that have no live file (normally none: forget removes them).
+    del(`DELETE FROM memory_fts WHERE rowid IN (SELECT id FROM memory_index WHERE user_id = ?
+         AND path NOT IN (SELECT path FROM files WHERE user_id = ? AND deleted_at IS NULL))`),
+    del(`DELETE FROM memory_index WHERE user_id = ? AND path NOT IN (SELECT path FROM files WHERE user_id = ? AND deleted_at IS NULL)`),
+    db.prepare(`DELETE FROM files WHERE user_id = ? AND deleted_at IS NOT NULL`).bind(userId),
+  ]);
+  const changes = (i: number) => r[i]?.meta.changes ?? 0;
+  return { versions: changes(0), deletedFiles: changes(3) };
 }
 
-export interface InviteSummary {
-  created_at: string;
-  expires_at: string;
-  used_by: string | null;
-  used_at: string | null;
+export interface ResetCounts {
+  /** Live memory files (MEMORY.md not counted). */
+  memories: number;
+  /** Soft-deleted files. */
+  deletedFiles: number;
+  versions: number;
 }
 
-export async function listInvites(db: D1Database): Promise<InviteSummary[]> {
-  const r = await db.prepare(`SELECT created_at, expires_at, used_by, used_at FROM invites ORDER BY created_at DESC LIMIT 50`).all<InviteSummary>();
-  return r.results;
-}
-
-// ---------------------------------------------------------------------------
-// Password-login throttle (per email + IP)
-
-export const THROTTLE_MAX_FAILURES = 5;
-export const THROTTLE_WINDOW_MS = 15 * 60 * 1000;
-
-async function throttleKey(email: string, ip: string): Promise<string> {
-  return sha256Hex(`${email}|${ip}`);
-}
-
-/** Milliseconds until the next attempt is allowed (0 = allowed now). */
-export async function throttleWait(db: D1Database, email: string, ip: string, now: Now = systemNow): Promise<number> {
-  const row = await db
-    .prepare(`SELECT failures, window_start FROM login_throttle WHERE key = ?`)
-    .bind(await throttleKey(email, ip))
-    .first<{ failures: number; window_start: string }>();
-  if (!row) return 0;
-  const end = Date.parse(row.window_start) + THROTTLE_WINDOW_MS;
-  const t = now().getTime();
-  if (t >= end || row.failures < THROTTLE_MAX_FAILURES) return 0;
-  return end - t;
-}
-
-export async function recordLoginFailure(db: D1Database, email: string, ip: string, now: Now = systemNow): Promise<void> {
-  const t = now();
-  const windowFloor = new Date(t.getTime() - THROTTLE_WINDOW_MS).toISOString();
-  await db
+/**
+ * 重置記憶: delete ALL memory data of a user (live and deleted files, generated MEMORY.md,
+ * versions, index, FTS, empty folders) in one batch. The account, its login methods,
+ * sessions, OAuth grants and preferences stay: connectors keep working on an empty memory.
+ */
+export async function resetMemories(db: D1Database, userId: string): Promise<ResetCounts> {
+  const c = await db
     .prepare(
-      `INSERT INTO login_throttle (key, failures, window_start) VALUES (?1, 1, ?2)
-       ON CONFLICT(key) DO UPDATE SET
-         failures     = CASE WHEN window_start <= ?3 THEN 1 ELSE failures + 1 END,
-         window_start = CASE WHEN window_start <= ?3 THEN ?2 ELSE window_start END`,
+      `SELECT
+         (SELECT COUNT(*) FROM files WHERE user_id = ?1 AND deleted_at IS NULL AND path NOT LIKE '%/MEMORY.md') AS memories,
+         (SELECT COUNT(*) FROM files WHERE user_id = ?1 AND deleted_at IS NOT NULL) AS deleted_files`,
     )
-    .bind(await throttleKey(email, ip), t.toISOString(), windowFloor)
-    .run();
+    .bind(userId)
+    .first<{ memories: number; deleted_files: number }>();
+  const r = await db.batch(memoryDataDeletes(db, userId));
+  return { memories: c?.memories ?? 0, deletedFiles: c?.deleted_files ?? 0, versions: (r[2]?.meta.changes ?? 0) + (r[3]?.meta.changes ?? 0) };
 }
 
-export async function clearLoginFailures(db: D1Database, email: string, ip: string): Promise<void> {
-  await db.prepare(`DELETE FROM login_throttle WHERE key = ?`).bind(await throttleKey(email, ip)).run();
+/**
+ * Delete an account: first revoke its OAuth grants (so no MCP client can keep writing),
+ * then delete all D1 rows. If revocation fails, nothing in D1 is touched and the call
+ * can be retried.
+ */
+export async function deleteAccount(db: D1Database, oauth: GrantRevoker, userId: string): Promise<{ grantsRevoked: number }> {
+  const grantsRevoked = await revokeAllGrants(oauth, userId);
+  await deleteUserData(db, userId);
+  return { grantsRevoked };
 }
 
 // ---------------------------------------------------------------------------

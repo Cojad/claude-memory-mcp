@@ -1,5 +1,5 @@
 /**
- * Small WebCrypto helpers shared by the login code. Runs in Workers and in Node
+ * Small WebCrypto helpers shared by the login code (tokens, HMAC, hashing). Runs in Workers and in Node
  * (tests), both of which provide `crypto.subtle`.
  */
 
@@ -119,69 +119,4 @@ export async function verifyToken<T extends object>(secret: string, purpose: str
   const exp = (payload as { exp?: unknown }).exp;
   if (typeof exp !== "number" || exp * 1000 <= now) return null;
   return payload as T;
-}
-
-// ---------------------------------------------------------------------------
-// Passwords
-
-/**
- * Cloudflare Workers reject PBKDF2 with more than 100,000 iterations
- * ("iteration counts above 100000 are not supported"), so this is the maximum.
- * The count is stored per identity so it can be raised later.
- */
-export const PBKDF2_ITERATIONS = 100_000;
-export const MIN_PASSWORD_LENGTH = 10;
-export const MAX_PASSWORD_LENGTH = 256;
-
-export interface PasswordHash {
-  hash: string;
-  salt: string;
-  iterations: number;
-}
-
-async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", enc.encode(password.normalize("NFC")), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, key, 256);
-  return new Uint8Array(bits);
-}
-
-export async function hashPassword(password: string, iterations = PBKDF2_ITERATIONS): Promise<PasswordHash> {
-  const salt = randomBytes(16);
-  const hash = await pbkdf2(password, salt, iterations);
-  return { hash: b64url(hash), salt: b64url(salt), iterations };
-}
-
-export async function verifyPassword(password: string, stored: PasswordHash): Promise<boolean> {
-  let salt: Uint8Array;
-  let expected: Uint8Array;
-  try {
-    salt = b64urlDecode(stored.salt);
-    expected = b64urlDecode(stored.hash);
-  } catch {
-    return false;
-  }
-  if (!Number.isInteger(stored.iterations) || stored.iterations < 1 || stored.iterations > PBKDF2_ITERATIONS) return false;
-  const actual = await pbkdf2(password, salt, stored.iterations);
-  return timingSafeEqualBytes(actual, expected);
-}
-
-/** A fixed hash used to spend the same time when the account does not exist. */
-let dummy: Promise<PasswordHash> | null = null;
-export async function burnPasswordTime(password: string): Promise<void> {
-  dummy ??= hashPassword("dummy-password-for-timing");
-  await verifyPassword(password, await dummy);
-}
-
-export function passwordProblem(password: string): string | null {
-  if (password.length < MIN_PASSWORD_LENGTH) return `密碼至少需要 ${MIN_PASSWORD_LENGTH} 個字元。`;
-  if (password.length > MAX_PASSWORD_LENGTH) return `密碼最多 ${MAX_PASSWORD_LENGTH} 個字元。`;
-  return null;
-}
-
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-export function isPlausibleEmail(email: string): boolean {
-  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }

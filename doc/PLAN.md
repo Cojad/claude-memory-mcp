@@ -46,7 +46,7 @@
 
 - **MCP**: Cloudflare `agents` SDK 的 `createMcpHandler` (stateless, MCP SDK v2 `@modelcontextprotocol/server`), 每個請求依使用者建一個 `McpServer`; 不用 Durable Object (`McpAgent` 在 agents 0.35 已標為 deprecated, 2026-12-07 第 1 階段確認)。
 - **授權伺服器**: `workers-oauth-provider` 負責 MCP client 需要的 OAuth 2.1 (Dynamic Client Registration、PKCE、token)。在它的 `/authorize` 步驟顯示我們自己的登入頁, 使用者用任一方式登入後完成授權。
-- **登入方式** (三選一, 同一個帳號可綁定多種):
+- **登入方式** (三選一, 同一個帳號可綁定多種; 2026-12-11 起移除帳號密碼, 只剩 GitHub / Google):
   - **帳號密碼**: email + 密碼, 用 WebCrypto PBKDF2-SHA256 雜湊 (Workers 上限約 10 萬次迭代, 實作時確認) + 每帳號隨機 salt; 登入失敗次數限制。
   - **Google OAuth** (OpenID Connect, scope `openid email profile`)
   - **GitHub OAuth** (scope `read:user user:email`)
@@ -268,12 +268,12 @@ OAuth client / token 由 `workers-oauth-provider` 存在 KV (套件規定)。
 
 已確認 (2026-12-07):
 - 網域 `memory.cojad.com`, 使用者自己的 Cloudflare 帳號 (account_id 待提供)
-- 登入方式: 帳號密碼 + Google + GitHub
+- 登入方式: 帳號密碼 + Google + GitHub (**2026-12-11 變更**: 移除帳號密碼登入, 只剩 GitHub / Google; 見 migration `0004_oauth_only.sql`)
 - 本機記憶分工: 使用者自選, 隨時可改 (第 6 節)
 - 記憶分類沿用 user / feedback / project / reference
 - 線上 VS Code 存取檔案結構, 儲存格式盡量等同原生檔案記憶
 
-- 註冊: 只有使用者本人; 第一個帳號是管理員, 其他人要有管理員給的邀請碼才能註冊; 資料一律依帳號隔離
+- 註冊: 只有使用者本人; 第一個帳號是管理員, 其他人要有管理員給的邀請碼才能註冊; 資料一律依帳號隔離 (**2026-12-11 變更**: 改為開放註冊、取消邀請碼, 每個帳號有用量上限; 帳號頁可自行清除歷史、重置記憶、刪除帳號)
 - 線上 VS Code: 自架 VS Code for the Web; 不行再退到 Monaco
 - 忘記密碼: 第一版不做 email 重設 (用已綁定的 Google/GitHub 登入後重設, 或管理員重設); email 重設列入選做
 - `cojad.com` 的 DNS 已在 Cloudflare

@@ -17,6 +17,7 @@ import {
   type MemoryType,
   type ValidationError,
 } from "../memory/types";
+import { DEFAULT_QUOTA, getUsage, quotaProblem, type Quota } from "./quota";
 import { ftsPhrase, ftsQueryFromText, likeEscape, memorySimilarity, queryTerms } from "./text";
 
 export type WriteSource = "chat" | "code-cloud" | "code-cli" | "import" | "web";
@@ -113,6 +114,11 @@ interface IndexRow {
 
 const DUPLICATE_THRESHOLD = 0.35;
 
+const utf8 = new TextEncoder();
+function utf8Bytes(s: string): number {
+  return utf8.encode(s).length;
+}
+
 function fullText(m: Memory): string {
   return [m.body, m.why ?? "", m.howToApply ?? ""].join("\n");
 }
@@ -134,6 +140,7 @@ export class MemoryStore {
     readonly db: D1Database,
     readonly userId: string,
     private readonly now: () => Date = () => new Date(),
+    readonly quota: Quota = DEFAULT_QUOTA,
   ) {}
 
   // ---------------------------------------------------------------- files
@@ -212,6 +219,10 @@ export class MemoryStore {
         return { ok: true, status: "unchanged", scope, name: memory.name, path, version: existing.version, possibleDuplicates: [] };
       }
     }
+
+    const live = existing && existing.deleted_at === null ? existing : null;
+    const problem = quotaProblem(this.quota, await getUsage(this.db, this.userId), live ? utf8Bytes(live.content) : null, utf8Bytes(content));
+    if (problem) return { ok: false, errors: [{ field: "quota", message: problem }] };
 
     const possibleDuplicates = opts.checkDuplicates ? await this.findDuplicates(scope, memory) : [];
 
