@@ -23,7 +23,6 @@ permissions:
   contents: read
 
 env:
-  CLOUDFLARE_ACCOUNT_ID: 2f488add83e3dd56ffbce9b14fdd7582
   WRANGLER_SEND_METRICS: "false"
 
 jobs:

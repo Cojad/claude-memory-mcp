@@ -1,6 +1,6 @@
 # cojad-cloud-memory
 
-Claude Code plugin for the Claude Memory MCP server (https://memory.cojad.com/mcp).
+Claude Code plugin for the Claude Memory MCP server (claude-memory-mcp; e.g. https://memory.cojad.com/mcp or your own deployment).
 
 - **SessionStart hook** (startup / resume / clear / compact): works out the session's memory scope
   (git remote `origin` repo name, else the git top-level folder name, else the cwd folder name) and

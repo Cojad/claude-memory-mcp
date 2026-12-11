@@ -1,7 +1,7 @@
 {
   "name": "claude-memory-fs",
   "displayName": "Claude 記憶",
-  "description": "Memory files of memory.cojad.com as a workspace folder (memory:/), with version history, sidebar views and status bar.",
+  "description": "Memory files of a claude-memory-mcp server as a workspace folder (memory:/), with version history, sidebar views and status bar.",
   "publisher": "claude-memory",
   "version": "0.2.0",
   "license": "MIT",

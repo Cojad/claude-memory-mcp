@@ -1,9 +1,12 @@
 # Cojad Cloud Memory
 
-讓 **Claude Code 雲端環境**、本機 Claude Code CLI 與 claude.ai 聊天共用同一份「Claude 記憶」的遠端 MCP server。
+讓 **Claude Code 雲端環境**、本機 Claude Code CLI 與 claude.ai 聊天共用同一份「Claude 記憶」的遠端 MCP server。可以自架在自己的 Cloudflare 帳號上。
 
-- 服務網址: `https://memory.cojad.com` (MCP endpoint: `/mcp`)
 - 記憶以原生 Claude Code 記憶檔的格式儲存, 可以在線上 VS Code 直接瀏覽與編輯
+- 作者自己的實例: `https://memory.cojad.com` (邀請制, 不對外開放註冊)。以下說明以它為例, 自架時換成你的網域 (見 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節)
+- MIT 授權
+
+> 本專案是社群作品, 不是 Anthropic 官方專案, 與 Anthropic 沒有隸屬或背書關係。「Claude」是 Anthropic 的商標。
 
 ## 1. 為什麼做這個
 
@@ -167,7 +170,7 @@ metadata:
 ### Claude Code 雲端環境
 
 1. 上面的 connector 會自動帶進每個雲端環境, 不用另外設定。
-2. 安裝自動載入 plugin: https://claude.ai/customize/plugins → **Add → Add marketplace** → `Cojad/claude-memory-mcp` (依畫面連接 GitHub 並授權 Claude GitHub App) → 加入 **`cojad-cloud-memory`**, 建議開啟自動同步。
+2. 安裝自動載入 plugin: https://claude.ai/customize/plugins → **Add → Add marketplace** → `Cojad/claude-memory-mcp` (repo 為 private 時需依畫面連接 GitHub 並授權 Claude GitHub App) → 加入 **`cojad-cloud-memory`**, 建議開啟自動同步。
 3. 開新的雲端 session, Claude 一開始就會呼叫 `get_index`。
 
 ### 本機 Claude Code CLI
@@ -211,9 +214,20 @@ metadata:
   - 第一次載入約 25 MB (之後由瀏覽器快取)。
   - 依賴第三方建置: Code-OSS 來自個人開發者 (YieldRay) 發布的 npm 套件 `code-oss`; 已驗證建置來源並固定版本, 但仍是信任該建置管線。
 - **尚未實測**: 本機 CLI 與 plugin 在 Windows 上的實際運作。
+- **離線備份暫停**: 公開 repo 的 Actions artifact 任何人都能下載, 所以每週 D1 備份 workflow 已暫停, 改成加密前只靠 Cloudflare D1 Time Travel (見 `doc/DEPLOY.md` 第 5 節)。
 - **回滾不還原資料表**: 回滾 Worker 版本不會撤銷已套用的 D1 migration。
 
-## 7. 文件
+## 7. 自架
+
+1. Fork 本 repo。
+2. 依 [`doc/DEPLOY.md`](doc/DEPLOY.md) 第 7 節修改 `wrangler.jsonc` (Cloudflare account、網域、OAuth Client ID、管理員 GitHub 帳號)。
+3. 建立 GitHub OAuth App 與 Google OAuth 用戶端, 在 repo 設定四個 secrets (`CLOUDFLARE_API_TOKEN`、`GH_OAUTH_CLIENT_SECRET`、`GOOGLE_OAUTH_CLIENT_SECRET`、`SESSION_SECRET`)。
+4. Push 到 `main`, GitHub Actions 會自動建立 D1 / KV、套用 migration 並部署。
+5. 用管理員 GitHub 帳號登入, 再於 `/account` 產生邀請碼給其他人。
+
+架構與本機開發見 [`doc/DEVELOPMENT.md`](doc/DEVELOPMENT.md)。
+
+## 8. 文件
 
 | 文件 | 內容 |
 |---|---|
@@ -223,7 +237,10 @@ metadata:
 | [`doc/DEVELOPMENT.md`](doc/DEVELOPMENT.md) | 架構與本機開發 |
 | [`doc/DEPLOY.md`](doc/DEPLOY.md) | 部署、回滾、備份 |
 | [`doc/PLUGIN.md`](doc/PLUGIN.md) | 自動載入 plugin |
+| [`SECURITY.md`](SECURITY.md) | 回報安全問題 |
 
-## 8. 授權
+## 9. 授權
 
-本 repo 為私人專案, 未採用開源授權。線上編輯器使用 Code-OSS (MIT), 授權與第三方聲明見 [`editor/licenses/`](editor/licenses/)。
+[MIT](LICENSE) © 2026 Cojad。
+
+線上編輯器使用 Code-OSS (MIT, © Microsoft Corporation), 授權與第三方聲明見 [`editor/licenses/`](editor/licenses/); 其他依賴套件各自依其授權 (MIT / Apache-2.0)。

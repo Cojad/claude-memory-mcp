@@ -26,3 +26,4 @@
 - 對同一個 Artifact 做第二次以上的修改前, 先問使用者是否繼續。
 - **commit 作者**: 一律用使用者 `Cojad <5554735+Cojad@users.noreply.github.com>` 當 author (例如設 `GIT_AUTHOR_NAME` / `GIT_AUTHOR_EMAIL`), committer 可維持 Claude; Claude 只出現在 `Co-Authored-By` trailer。雲端環境預設 git 身分是 Claude, 每個 session 都要記得設定。
 - 秘密 (密碼、token、金鑰) 不要請使用者貼進對話; 請使用者自己在 GitHub / Cloudflare 介面設定。
+- **本 repo 以 MIT 開源 (準備公開)**: 不要把使用者的個人資訊 (email、本機路徑、帳號細節) 或任何秘密寫進 repo; 部署相關設定集中在 `wrangler.jsonc`, 不要在程式碼或 workflow 裡寫死網域、account ID。

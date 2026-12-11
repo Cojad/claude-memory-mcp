@@ -20,11 +20,10 @@ import type { Env } from "./env";
 import { createMemoryServer } from "./mcp/server";
 import { MCP_SCOPE, handleWeb } from "./web/routes";
 
-export const PRODUCTION_HOSTNAME = "memory.cojad.com";
 const LOCAL_HOSTNAMES = ["localhost", "127.0.0.1", "[::1]"];
 
 function mcpHostnames(resource: string): string[] {
-  return [...new Set([PRODUCTION_HOSTNAME, new URL(resource).hostname, ...LOCAL_HOSTNAMES])];
+  return [...new Set([new URL(resource).hostname, ...LOCAL_HOSTNAMES])];
 }
 
 type Handler = (request: Request, env: unknown, ctx: ExecutionContext) => Promise<Response>;

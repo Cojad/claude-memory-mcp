@@ -6,20 +6,34 @@
 //
 //   node scripts/deploy/health-check.mjs
 //
-// Env: CUSTOM_DOMAIN_URL (default https://memory.cojad.com),
-//      WORKERS_DEV_URL (optional; else looked up via the API with CLOUDFLARE_API_TOKEN),
-//      WORKER_NAME (default claude-memory-mcp), CLOUDFLARE_ACCOUNT_ID,
-//      HEALTH_TIMEOUT_SECONDS (default 900).
+// Env (all optional; defaults come from wrangler.jsonc so self-hosters only edit that file):
+//      CUSTOM_DOMAIN_URL (default: origin of vars.MCP_RESOURCE),
+//      WORKERS_DEV_URL (else looked up via the API with CLOUDFLARE_API_TOKEN),
+//      WORKER_NAME (default: name), CLOUDFLARE_ACCOUNT_ID (default: account_id),
+//      WRANGLER_CONFIG (default wrangler.jsonc), HEALTH_TIMEOUT_SECONDS (default 900).
 
 import { appendFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { experimental_readRawConfig } from "wrangler";
 
-const customUrl = (process.env.CUSTOM_DOMAIN_URL || "https://memory.cojad.com").replace(/\/$/, "");
+const { rawConfig } = experimental_readRawConfig(
+  { config: resolve(process.env.WRANGLER_CONFIG || "wrangler.jsonc") },
+  { useRedirectIfAvailable: false },
+);
+const configResource = rawConfig.vars?.MCP_RESOURCE ? new URL(String(rawConfig.vars.MCP_RESOURCE)).origin : "";
+const customUrl = (process.env.CUSTOM_DOMAIN_URL || configResource).replace(/\/$/, "");
+if (!customUrl) {
+  console.error("::error::no CUSTOM_DOMAIN_URL and no vars.MCP_RESOURCE in wrangler.jsonc");
+  process.exit(1);
+}
 const timeoutMs = Number(process.env.HEALTH_TIMEOUT_SECONDS || 900) * 1000;
-const workerName = process.env.WORKER_NAME || "claude-memory-mcp";
+const workerName = process.env.WORKER_NAME || rawConfig.name || "claude-memory-mcp";
+const accountId = process.env.CLOUDFLARE_ACCOUNT_ID || rawConfig.account_id;
 
 async function workersDevUrl() {
   if (process.env.WORKERS_DEV_URL) return process.env.WORKERS_DEV_URL.replace(/\/$/, "");
-  const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: account } = process.env;
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  const account = accountId;
   if (!token || !account) return null;
   try {
     const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/subdomain`, {

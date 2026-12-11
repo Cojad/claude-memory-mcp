@@ -1,6 +1,6 @@
 {
   "name": "cojad-memory",
-  "description": "Plugins for the claude-memory-mcp cross-environment memory server (memory.cojad.com)",
+  "description": "Plugins for the claude-memory-mcp cross-environment memory server (self-hostable; e.g. memory.cojad.com)",
   "owner": { "name": "Cojad" },
   "plugins": [
     {

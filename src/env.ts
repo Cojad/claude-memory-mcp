@@ -11,7 +11,7 @@ export interface Env {
 
   /**
    * Canonical URL of the MCP endpoint (RFC 9728 `resource`, token audience), e.g.
-   * "https://memory.cojad.com/mcp". Its origin is also the public origin of the web
+   * "https://memory.example.com/mcp". Its origin is also the public origin of the web
    * pages and the OAuth issuer. Local dev / e2e override it with http://localhost:<port>/mcp.
    */
   MCP_RESOURCE: string;
