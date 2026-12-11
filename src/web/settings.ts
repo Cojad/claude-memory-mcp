@@ -63,7 +63,7 @@ ${appNav(csrf, "settings")}
 <h1>設定</h1>
 ${message({ error: o.error, ok: o.ok })}
 ${report}
-<h2>本機記憶分工</h2>
+<h2 id="mode">本機記憶分工</h2>
 <div class="card">
   <p class="muted">只影響<strong>本機的 Claude Code CLI</strong>。claude.ai 聊天與 Claude Code 雲端 session 沒有可保留的本機記憶, 一律存到這裡。Claude 每次開始工作呼叫 <code>get_index</code> 時, 會依這裡的設定收到對應的說明。</p>
   <form method="post" action="/settings">
@@ -101,7 +101,7 @@ ${report}
   </form>
 </div>
 
-<h2>匯出 / 匯入</h2>
+<h2 id="import">匯出 / 匯入</h2>
 <div class="card">
   <p>匯出整個記憶樹 (zip, 與本機相同的檔案格式)。解壓後的 <code>projects/&lt;scope&gt;/</code> 可以直接放進本機的 <code>~/.claude/projects/&lt;專案&gt;/memory/</code>。</p>
   <a class="btn alt" href="/api/export.zip" download>下載 zip</a>

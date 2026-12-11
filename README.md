@@ -115,17 +115,41 @@ metadata:
 - **刪除**: 軟刪除, 可從版本紀錄還原。
 - **`MEMORY.md` 唯讀**: 由伺服器自動產生 (分頁上有鎖頭)。
 
+### 側邊欄「Claude 記憶」
+
+左側活動列的書本圖示 (或左下角的「Claude 記憶」) 打開側邊欄, 有四個區塊:
+
+- **快速操作**: 帳號、設定、匯出 zip、匯入 zip (都在新分頁開啟)、重新整理、登出 (回到登入頁)。
+- **目前檔案**: 目前編輯中記憶的名稱、分類、scope、說明、最後修改時間、目前版本, 以及相關記憶 (`[[連結]]`, 先找同一個 scope 再找 global; 點一下開啟)。
+- **版本紀錄**: 目前檔案的各個版本 (「第 N 版・時間」, 目前的版本標「目前」)。點一個版本與目前內容並排比對; 右邊的還原按鈕會先確認再還原 (還原本身也會留下新版本)。存檔、還原、切換檔案時自動更新。
+- **分工模式**: 本機 Claude Code CLI 的分工模式 (split / mcp_only / local_first) 與各專案的覆寫; 點一下就能變更、新增或移除, 立即生效 (與 `/settings`、MCP `set_preferences` 是同一份設定)。
+
+右下角狀態列:
+
+- **帳號 (人像圖示 + 名稱)**: 滑過顯示帳號摘要; 點一下顯示帳號資訊 (顯示名稱、email、角色、登入方式、建立日期、記憶數量), 可再開啟帳號頁。
+- **`模式: <mode>` (雲朵圖示)**: 目前的預設分工模式, 點一下變更。
+
+檔案的標題列有「顯示版本紀錄」與「還原版本」按鈕, `…` 選單裡有「開啟設定頁」; 檔案總管的右鍵選單有版本紀錄、還原與「複製記憶名稱」(複製 `ship-flow` 這種名稱)。
+
 ### 命令
 
-按 `Ctrl+Shift+P` (macOS: `Cmd+Shift+P`) 開啟命令選擇區, 輸入 `Memory`:
+按 `Ctrl+Shift+P` (macOS: `Cmd+Shift+P`) 開啟命令選擇區, 輸入 `記憶` 或英文的 `Memory` 都找得到:
 
-| 命令 | 作用 |
-|---|---|
-| `Memory: Show History` | 列出目前檔案的版本, 選一個與目前內容並排比對 (diff) |
-| `Memory: Restore Version` | 把目前檔案還原成選定的版本 (還原本身也會留下新版本) |
-| `Memory: Refresh` | 重新讀取伺服器上的檔案樹與內容 (在別的環境改過記憶時使用) |
-| `Memory: Export (zip)` | 下載整個記憶樹的 zip (原生目錄結構) |
-| `Memory: Open Settings Page` | 開啟 `/settings` |
+| 命令 | 英文 | 作用 |
+|---|---|---|
+| `記憶: 顯示版本紀錄` | `Memory: Show History` | 列出目前檔案的版本, 選一個與目前內容並排比對 (diff) |
+| `記憶: 還原版本` | `Memory: Restore Version` | 把目前檔案還原成選定的版本 (還原本身也會留下新版本) |
+| `記憶: 重新整理` | `Memory: Refresh` | 重新讀取伺服器上的檔案樹、內容與側邊欄 (在別的環境改過記憶時使用) |
+| `記憶: 匯出 zip` | `Memory: Export (zip)` | 下載整個記憶樹的 zip (原生目錄結構) |
+| `記憶: 匯入 zip` | `Memory: Import (zip)` | 在新分頁開啟設定頁的匯入區塊 |
+| `記憶: 開啟設定頁` | `Memory: Open Settings Page` | 在新分頁開啟 `/settings` |
+| `記憶: 開啟帳號頁` | `Memory: Open Account Page` | 在新分頁開啟 `/account` |
+| `記憶: 顯示帳號資訊` | `Memory: Show Account Info` | 顯示帳號資訊 |
+| `記憶: 變更分工模式` | `Memory: Change Memory Mode` | 變更預設分工模式 |
+| `記憶: 新增專案覆寫` | `Memory: Add Project Override` | 讓某個專案用不同的分工模式 |
+| `記憶: 複製記憶名稱` | `Memory: Copy Memory Name` | 複製目前記憶的名稱 |
+| `記憶: 顯示側邊欄` | `Memory: Show Sidebar` | 打開「Claude 記憶」側邊欄 |
+| `記憶: 登出` | `Memory: Sign Out` | 登出並回到登入頁 |
 
 ## 4. 開始使用
 

@@ -101,7 +101,8 @@ describe("e2e edit: pages and headers", () => {
     const cfg = JSON.parse(inputDataSettings(html));
     assert.deepEqual(cfg.workbench.folderUri, { scheme: "memory", authority: "", path: "/" });
     assert.equal(cfg.vscodeBase, `/edit/static/vscode-${VSCODE_VERSION}`);
-    assert.match(cfg.workbench.windowIndicator.label, /alice@example\.com/);
+    assert.match(cfg.workbench.windowIndicator.tooltip, /alice@example\.com/);
+    assert.equal(cfg.workbench.windowIndicator.command, "workbench.view.extension.claude-memory");
   });
 
   it("static assets: workbench (split file reassembled), extension, licenses", async () => {
@@ -418,6 +419,129 @@ describe("e2e edit: VS Code workbench in Chromium", () => {
       if (process.env.EDIT_SCREENSHOT) await page.screenshot({ path: process.env.EDIT_SCREENSHOT });
       assert.deepEqual(errors, [], "no CSP violations / page errors");
     } finally {
+      await browser.close();
+    }
+  });
+});
+
+describe("e2e edit: sidebar and status bar in Chromium", () => {
+  it("views, version history (diff / restore), mode quick pick, account popup, logout", async (t) => {
+    const pw = loadPlaywright();
+    if (!pw) return t.skip("playwright is not installed");
+    let browser;
+    try {
+      browser = await pw.chromium.launch();
+    } catch (e) {
+      return t.skip(`Chromium could not start: ${String(e).split("\n")[0]}`);
+    }
+    const path = "projects/side-repo/sidebar-demo.md";
+    assert.equal((await write(alice, path, memoryFile("sidebar-demo", { type: "project", body: "第一版內容。見 [[ship-rules]]。" }))).status, 200);
+    const token = await mcpTokenFor(alice);
+    const client = new Client({ name: "e2e-sidebar", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(RESOURCE), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+    const getIndex = async () => (await client.callTool({ name: "get_index", arguments: { environment: "code-cli" } })).content.map((c) => c.text).join("\n");
+    const errors = [];
+    try {
+      const ctx = await browser.newContext({ deviceScaleFactor: 2, viewport: { width: 1280, height: 800 } });
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+      await page.goto(`${BASE}/login?next=/edit`);
+      await page.fill("#email", "alice@example.com");
+      await page.fill("#password", PASSWORD);
+      await Promise.all([page.waitForURL(`${BASE}/edit`), page.click("button[type=submit]")]);
+      const row = (name) => page.locator(`.explorer-folders-view .monaco-list-row[aria-label^="${name}"]`);
+      await row("projects").waitFor({ timeout: 90_000 });
+
+      // activity bar icon → view container with four views
+      const icon = page.locator('.activitybar .action-item a[aria-label^="Claude 記憶"]');
+      await icon.waitFor();
+      await icon.click();
+      const pane = (title) => page.locator(`.part.sidebar .pane:has(.pane-header:has-text("${title}"))`);
+      for (const title of ["快速操作", "目前檔案", "版本紀錄", "分工模式"]) await pane(title).locator(".pane-header").waitFor();
+      await pane("快速操作").locator(".monaco-list-row", { hasText: "匯出 zip" }).waitFor();
+      await pane("目前檔案").getByText("沒有開啟記憶檔").first().waitFor();
+
+      // open the file through the explorer, save once in the editor → two versions
+      await page.locator('.activitybar .action-item a[aria-label^="檔案總管"]').click();
+      // (projects/side-repo may be rendered as one compact folder row)
+      for (const folder of ["projects", "side-repo"]) {
+        if (await row("sidebar-demo.md").isVisible()) break;
+        const r = page.locator(`.explorer-folders-view .monaco-list-row[aria-label*="${folder}"][aria-expanded="false"]`).first();
+        if (await r.count()) await r.click();
+        await page.waitForTimeout(500);
+      }
+      await row("sidebar-demo.md").click();
+      await page.waitForFunction(() => document.querySelector(".monaco-editor .view-lines")?.textContent?.includes("sidebar-demo"));
+      await page.locator(".monaco-editor .view-lines").first().click();
+      await page.keyboard.press("Control+End");
+      await page.keyboard.type("\n第二版補充。\n");
+      await page.keyboard.press("Control+S");
+      await icon.click();
+      const versions = pane("版本紀錄").locator(".monaco-list-row");
+      await versions.filter({ hasText: /第 2 版・.*目前/ }).waitFor({ timeout: 15_000 });
+      await versions.filter({ hasText: "第 1 版・" }).waitFor();
+      const info = pane("目前檔案").locator(".monaco-list-row");
+      await info.filter({ hasText: "project・專案" }).waitFor({ timeout: 10_000 });
+      await info.filter({ hasText: "side-repo" }).waitFor();
+      await info.filter({ hasText: "第 2 版" }).waitFor();
+      await info.filter({ hasText: "global/ship-rules.md" }).waitFor();
+      if (process.env.EDIT_SIDEBAR_SCREENSHOT) await page.locator(".part.sidebar").screenshot({ path: process.env.EDIT_SIDEBAR_SCREENSHOT });
+
+      // click a version → diff editor
+      await versions.filter({ hasText: "第 1 版・" }).click();
+      await page.locator(".monaco-diff-editor").first().waitFor({ timeout: 15_000 });
+      assert.match(await page.locator(".tab.active").innerText(), /sidebar-demo\.md \(第 1 版\) ↔ 目前/);
+
+      // inline restore button → confirmation modal → version 3 with the old content
+      const v1 = versions.filter({ hasText: "第 1 版・" });
+      await v1.hover();
+      await v1.locator('.actions .action-label[aria-label="還原版本"]').click();
+      const dialog = page.locator(".monaco-dialog-box");
+      await dialog.waitFor();
+      assert.match(await dialog.innerText(), /還原成第 1 版/);
+      await dialog.locator(".monaco-button", { hasText: "還原" }).first().click();
+      await versions.filter({ hasText: /第 3 版・.*目前/ }).waitFor({ timeout: 15_000 });
+      assert.doesNotMatch(await (await api(alice, "GET", `/api/fs/read?path=${path}`)).text(), /第二版補充/);
+
+      // mode via the status bar quick pick → /api/preferences and MCP get_index
+      const modeItem = page.locator("#claude-memory\\.claude-memory-fs\\.memory\\.mode");
+      await modeItem.click();
+      const picks = page.locator(".quick-input-list .monaco-list-row");
+      await picks.filter({ hasText: "local_first" }).click();
+      await page.waitForFunction(() => document.getElementById("claude-memory.claude-memory-fs.memory.mode")?.textContent?.includes("local_first"), null, { timeout: 10_000 });
+      assert.equal((await (await api(alice, "GET", "/api/preferences")).json()).mode, "local_first");
+      assert.match(await getIndex(), /# Memory mode: local_first/);
+      await pane("分工模式").locator(".monaco-list-row", { hasText: /預設模式.*local_first/ }).waitFor();
+
+      // account status bar item → modal with the basics and 「開啟帳號頁」 (new tab)
+      await page.locator("#claude-memory\\.claude-memory-fs\\.memory\\.account").click();
+      await dialog.waitFor();
+      const text = await dialog.innerText();
+      assert.match(text, /帳號資訊/);
+      assert.match(text, /Email: alice@example\.com/);
+      assert.match(text, /角色: 使用者/);
+      assert.match(text, /登入方式: 密碼/);
+      assert.match(text, /記憶數量: 共 \d+ 個/);
+      const [tab] = await Promise.all([ctx.waitForEvent("page"), dialog.locator(".monaco-button", { hasText: "開啟帳號頁" }).click()]);
+      await tab.waitForLoadState();
+      assert.equal(tab.url(), `${BASE}/account`);
+      assert.equal(page.url(), `${BASE}/edit`);
+      await tab.close();
+
+      // English command titles stay discoverable
+      await page.keyboard.press("F1");
+      await page.keyboard.type("Memory: Change Memory Mode");
+      await picks.filter({ hasText: "記憶: 變更分工模式" }).first().waitFor();
+      await page.keyboard.press("Escape");
+
+      // 登出 → same tab lands on /login
+      await pane("快速操作").locator(".monaco-list-row", { hasText: "登出" }).click();
+      await dialog.waitFor();
+      await dialog.locator(".monaco-button", { hasText: "登出" }).first().click();
+      await page.waitForURL(`${BASE}/login?next=/edit`, { timeout: 20_000 });
+      assert.deepEqual(errors, [], "no page errors");
+    } finally {
+      await client.close().catch(() => {});
       await browser.close();
     }
   });

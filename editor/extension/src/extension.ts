@@ -1,11 +1,10 @@
 // Built-in web extension of the online editor (/edit): exposes the signed-in user's memory
 // files as the workspace folder memory:/ through the file API (/api/fs/*, session cookie),
-// plus version history (diff / restore) and validation errors from the server.
+// plus version history (diff / restore) and validation errors from the server. The sidebar
+// and status bar live in views.ts.
 import * as vscode from "vscode";
+import { Http, INDEX, SCHEME, VERSION_SCHEME, VersionItem, activeMemoryUri, localTime, registerUi, type VersionList } from "./views";
 
-const SCHEME = "memory";
-const VERSION_SCHEME = "memory-version";
-const INDEX = "MEMORY.md";
 const CSRF = { "X-Requested-With": "memory-editor" };
 
 interface ApiError {
@@ -21,12 +20,6 @@ interface Stat {
   size: number;
   readonly: boolean;
   version?: number;
-}
-
-interface VersionList {
-  path: string;
-  current: { version: number; updatedAt: string; deleted: boolean } | null;
-  versions: { version: number; writtenAt: string; replacedAt: string | null; current: boolean; deleted: boolean }[];
 }
 
 const enc = new TextEncoder();
@@ -300,13 +293,14 @@ class VersionContentProvider implements vscode.TextDocumentContentProvider {
 }
 
 function targetUri(arg: unknown): vscode.Uri | undefined {
-  const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document.uri;
-  if (!uri) return undefined;
-  if (uri.scheme === VERSION_SCHEME) return uri;
-  return uri.scheme === SCHEME ? uri : undefined;
+  if (arg instanceof VersionItem) return arg.uri.with({ scheme: VERSION_SCHEME, query: `v=${arg.version}` });
+  if (arg instanceof vscode.Uri) return arg.scheme === VERSION_SCHEME || arg.scheme === SCHEME ? arg : undefined;
+  const active = vscode.window.activeTextEditor?.document.uri;
+  if (active?.scheme === VERSION_SCHEME) return active;
+  return activeMemoryUri();
 }
 
-const localTime = (iso: string) => new Date(iso).toLocaleString("zh-TW", { hour12: false });
+const diffTitle = (uri: vscode.Uri, v: number) => `${basename(uri.path)} (第 ${v} 版) ↔ 目前`;
 
 export function activate(context: vscode.ExtensionContext): void {
   const origin = new URL(context.extensionUri.toString(true)).origin;
@@ -322,6 +316,9 @@ export function activate(context: vscode.ExtensionContext): void {
       if (pick) void vscode.commands.executeCommand("workbench.action.reloadWindow");
     });
   };
+
+  const http = new Http(origin, () => onSessionExpired?.());
+  const ui = registerUi(context, http, fs.onDidChangeFile);
 
   context.subscriptions.push(
     diagnostics,
@@ -358,7 +355,13 @@ export function activate(context: vscode.ExtensionContext): void {
       const v = await pickVersion(uri, "選擇要和目前內容比較的版本");
       if (v === undefined) return;
       const left = uri.with({ scheme: VERSION_SCHEME, query: `v=${v}` });
-      await vscode.commands.executeCommand("vscode.diff", left, uri, `${basename(uri.path)} (第 ${v} 版) ↔ 目前`);
+      await vscode.commands.executeCommand("vscode.diff", left, uri, diffTitle(uri, v));
+    }),
+
+    vscode.commands.registerCommand("memory.compareVersion", async (arg?: unknown) => {
+      if (!(arg instanceof VersionItem)) return vscode.commands.executeCommand("memory.showHistory", arg);
+      const left = arg.uri.with({ scheme: VERSION_SCHEME, query: `v=${arg.version}` });
+      await vscode.commands.executeCommand("vscode.diff", left, arg.uri, diffTitle(arg.uri, arg.version));
     }),
 
     vscode.commands.registerCommand("memory.restoreVersion", async (arg?: unknown) => {
@@ -384,15 +387,32 @@ export function activate(context: vscode.ExtensionContext): void {
         { type: vscode.FileChangeType.Changed, uri: vscode.Uri.from({ scheme: SCHEME, path: `/${dirname(apiPath(uri))}/${INDEX}` }) },
       );
       await vscode.window.showTextDocument(uri);
+      ui.refreshFile();
       void vscode.window.showInformationMessage(`已還原成第 ${v} 版。`);
     }),
 
     vscode.commands.registerCommand("memory.refresh", async () => {
       fs.fire({ type: vscode.FileChangeType.Changed, uri: vscode.Uri.from({ scheme: SCHEME, path: "/" }) });
       await vscode.commands.executeCommand("workbench.files.action.refreshFilesExplorer");
+      await ui.refreshAll();
     }),
+    vscode.commands.registerCommand("memory.copyName", async (arg?: unknown) => {
+      let name: string | undefined;
+      if (arg && typeof arg === "object" && "name" in arg && typeof (arg as { name: unknown }).name === "string" && !(arg instanceof vscode.Uri)) {
+        name = (arg as { name: string }).name;
+      } else {
+        const t = targetUri(arg);
+        if (t && basename(t.path) !== INDEX) name = basename(t.path).replace(/\.md$/, "");
+      }
+      if (!name) return void vscode.window.showWarningMessage("請先選一個記憶檔。");
+      await vscode.env.clipboard.writeText(name);
+      void vscode.window.setStatusBarMessage(`$(check) 已複製記憶名稱: ${name}`, 4000);
+    }),
+    // Web pages open in a new browser tab (openExternal → window.open(_blank) in Code-OSS web).
     vscode.commands.registerCommand("memory.exportZip", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/api/export.zip`))),
+    vscode.commands.registerCommand("memory.importZip", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/settings#import`))),
     vscode.commands.registerCommand("memory.openSettings", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/settings`))),
+    vscode.commands.registerCommand("memory.openAccount", () => vscode.env.openExternal(vscode.Uri.parse(`${origin}/account`))),
   );
 }
 

@@ -10,6 +10,7 @@
  *   /edit, /edit/static/*             online editor (src/web/edit.ts; static files are Workers assets)
  *   /settings, /settings/import       memory mode, per-scope overrides, zip export / import (src/web/settings.ts)
  *   /api/fs/*, /api/export.zip, /api/import   file API of the editor (src/web/api.ts)
+ *   /api/me, /api/preferences, /api/logout    account / mode / sign-out for the editor (src/web/api.ts)
  *   /health, /assets/style.css
  */
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
@@ -646,6 +647,8 @@ export async function handleWeb(request: Request, env: Env): Promise<Response> {
   }
 }
 
+const API_PATHS = new Set(["/api/export.zip", "/api/import", "/api/me", "/api/preferences", "/api/logout"]);
+
 async function route(request: Request, env: Env, path: string, m: string): Promise<Response> {
   {
     if (path === "/" && m === "GET") return redirect((await currentSession(request, env)) ? "/edit" : "/login");
@@ -658,7 +661,7 @@ async function route(request: Request, env: Env, path: string, m: string): Promi
       const r = await serveSplitAsset(request, env, path);
       if (r) return r;
     }
-    if (path === "/api/export.zip" || path === "/api/import" || path.startsWith("/api/fs/")) return handleApi(request, env, path, m);
+    if (API_PATHS.has(path) || path.startsWith("/api/fs/")) return handleApi(request, env, path, m);
     if (path === "/settings") return m === "POST" ? postSettings(request, env, await formOf(request)) : m === "GET" ? getSettings(request, env) : notAllowed();
     if (path === "/settings/import" && m === "POST") return postImport(request, env);
     if (path === "/login") return m === "POST" ? postLogin(request, env) : m === "GET" ? getLogin(request, env) : notAllowed();

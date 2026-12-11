@@ -1,38 +1,79 @@
 {
   "name": "claude-memory-fs",
   "displayName": "Claude 記憶",
-  "description": "Memory files of memory.cojad.com as a workspace folder (memory:/), with version history.",
+  "description": "Memory files of memory.cojad.com as a workspace folder (memory:/), with version history, sidebar views and status bar.",
   "publisher": "claude-memory",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "private": true,
   "engines": { "vscode": "^1.90.0" },
   "browser": "./dist/extension.js",
-  "activationEvents": ["onFileSystem:memory", "onFileSystem:memory-version"],
+  "activationEvents": ["onStartupFinished", "onFileSystem:memory", "onFileSystem:memory-version"],
   "capabilities": {
     "virtualWorkspaces": true,
     "untrustedWorkspaces": { "supported": true }
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [{ "id": "claude-memory", "title": "Claude 記憶", "icon": "media/memory.svg" }]
+    },
+    "views": {
+      "claude-memory": [
+        { "id": "memory.quick", "name": "快速操作", "initialSize": 26 },
+        { "id": "memory.currentFile", "name": "目前檔案", "initialSize": 30 },
+        { "id": "memory.versions", "name": "版本紀錄", "initialSize": 18 },
+        { "id": "memory.mode", "name": "分工模式", "initialSize": 12 }
+      ]
+    },
     "commands": [
-      { "command": "memory.showHistory", "title": "Show History", "category": "Memory", "icon": "$(history)" },
-      { "command": "memory.restoreVersion", "title": "Restore Version", "category": "Memory", "icon": "$(discard)" },
-      { "command": "memory.refresh", "title": "Refresh", "category": "Memory", "icon": "$(refresh)" },
-      { "command": "memory.exportZip", "title": "Export (zip)", "category": "Memory" },
-      { "command": "memory.openSettings", "title": "Open Settings Page", "category": "Memory" }
+      { "command": "memory.showHistory", "title": { "value": "顯示版本紀錄", "original": "Show History" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(history)" },
+      { "command": "memory.restoreVersion", "title": { "value": "還原版本", "original": "Restore Version" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(discard)" },
+      { "command": "memory.refresh", "title": { "value": "重新整理", "original": "Refresh" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(refresh)" },
+      { "command": "memory.exportZip", "title": { "value": "匯出 zip", "original": "Export (zip)" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(cloud-download)" },
+      { "command": "memory.importZip", "title": { "value": "匯入 zip", "original": "Import (zip)" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(cloud-upload)" },
+      { "command": "memory.openSettings", "title": { "value": "開啟設定頁", "original": "Open Settings Page" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(settings-gear)" },
+      { "command": "memory.openAccount", "title": { "value": "開啟帳號頁", "original": "Open Account Page" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(account)" },
+      { "command": "memory.showAccount", "title": { "value": "顯示帳號資訊", "original": "Show Account Info" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(account)" },
+      { "command": "memory.logout", "title": { "value": "登出", "original": "Sign Out" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(sign-out)" },
+      { "command": "memory.setMode", "title": { "value": "變更分工模式", "original": "Change Memory Mode" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(cloud)" },
+      { "command": "memory.addOverride", "title": { "value": "新增專案覆寫", "original": "Add Project Override" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(add)" },
+      { "command": "memory.editOverride", "title": { "value": "變更專案覆寫", "original": "Change Project Override" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(edit)" },
+      { "command": "memory.removeOverride", "title": { "value": "移除專案覆寫", "original": "Remove Project Override" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(trash)" },
+      { "command": "memory.copyName", "title": { "value": "複製記憶名稱", "original": "Copy Memory Name" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(copy)" },
+      { "command": "memory.compareVersion", "title": { "value": "與目前內容比較", "original": "Compare with Current" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(diff)" },
+      { "command": "memory.showSidebar", "title": { "value": "顯示側邊欄", "original": "Show Sidebar" }, "category": { "value": "記憶", "original": "Memory" }, "icon": "$(book)" }
     ],
     "menus": {
       "editor/title": [
         { "command": "memory.showHistory", "when": "resourceScheme == memory && resourceFilename != MEMORY.md", "group": "navigation@90" },
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory && resourceFilename != MEMORY.md", "group": "navigation@91" },
+        { "command": "memory.openSettings", "when": "resourceScheme == memory && resourceFilename != MEMORY.md", "group": "1_memory@1" },
         { "command": "memory.restoreVersion", "when": "resourceScheme == memory-version", "group": "navigation@90" }
       ],
       "explorer/context": [
         { "command": "memory.showHistory", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "7_history@1" },
-        { "command": "memory.restoreVersion", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "7_history@2" }
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "7_history@2" },
+        { "command": "memory.copyName", "when": "resourceScheme == memory && !explorerResourceIsFolder && resourceFilename != MEMORY.md", "group": "6_copypath@9" }
+      ],
+      "view/title": [
+        { "command": "memory.refresh", "when": "view == memory.quick || view == memory.currentFile || view == memory.versions || view == memory.mode", "group": "navigation@9" },
+        { "command": "memory.addOverride", "when": "view == memory.mode", "group": "navigation@1" }
+      ],
+      "view/item/context": [
+        { "command": "memory.restoreVersion", "when": "view == memory.versions && viewItem == version", "group": "inline@1" },
+        { "command": "memory.compareVersion", "when": "view == memory.versions && viewItem == version", "group": "1_version@1" },
+        { "command": "memory.restoreVersion", "when": "view == memory.versions && viewItem == version", "group": "1_version@2" },
+        { "command": "memory.editOverride", "when": "view == memory.mode && viewItem == override", "group": "inline@1" },
+        { "command": "memory.removeOverride", "when": "view == memory.mode && viewItem == override", "group": "inline@2" },
+        { "command": "memory.copyName", "when": "view == memory.currentFile && viewItem == related", "group": "1_related@1" }
       ],
       "commandPalette": [
         { "command": "memory.showHistory", "when": "resourceScheme == memory || resourceScheme == memory-version" },
-        { "command": "memory.restoreVersion", "when": "resourceScheme == memory || resourceScheme == memory-version" }
+        { "command": "memory.restoreVersion", "when": "resourceScheme == memory || resourceScheme == memory-version" },
+        { "command": "memory.copyName", "when": "resourceScheme == memory && resourceFilename != MEMORY.md" },
+        { "command": "memory.compareVersion", "when": "false" },
+        { "command": "memory.editOverride", "when": "false" },
+        { "command": "memory.removeOverride", "when": "false" }
       ]
     }
   }

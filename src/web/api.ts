@@ -9,11 +9,16 @@
  *   POST /api/fs/mkdir                         { path }                   (projects/<scope> only)
  *   POST /api/fs/delete                        { path, recursive? }       (soft delete)
  *   POST /api/fs/rename                        { from, to, overwrite? }   → { moved, relinked }
+ *   GET  /api/fs/info?path=                    → { path, scope, name, type, description, modified, createdAt, updatedAt, version, related: [{ name, path|null }] }
  *   GET  /api/fs/versions?path=                → { path, current, versions: [{ version, writtenAt, … }] }
  *   GET  /api/fs/version?path=&v=              → raw text of that version
  *   POST /api/fs/restore                       { path, version } → like write
  *   GET  /api/export.zip                       whole tree, native layout
  *   POST /api/import?overwrite=true            body: the zip (application/zip) → { results, counts }
+ *   GET  /api/me                               → { displayName, email, role, providers, createdAt, counts: { global, projects: { scope: n } } }
+ *   GET  /api/preferences                      → { mode, overrides: [{ scope, mode }], scopes, updatedAt }
+ *   PUT  /api/preferences                      { mode? } | { scope, scopeMode } | { scope, remove: true } → like GET
+ *   POST /api/logout                           ends the web session (clears the cookie) → { ok, location }
  *
  * Errors: { error: code, message, errors?: [{ field, message }] } with 400/401/403/404/409/422.
  * CSRF: every non-GET request must carry `X-Requested-With: memory-editor` (a custom
@@ -21,8 +26,12 @@
  * when the browser sends Origin, it must be our own origin.
  */
 import type { Env } from "../env";
+import { listIdentities } from "../store/accounts";
 import { FS_ERROR_STATUS, FsError, MemoryFs, type ImportReport } from "../store/fs";
-import { currentSession, publicOrigin } from "./http";
+import { MemoryStore, StoreError, resolveScope } from "../store/memories";
+import { MEMORY_MODES, getPreferences, setPreferences, type MemoryMode, type Preferences } from "../store/preferences";
+import { GLOBAL_SCOPE } from "../memory/types";
+import { currentSession, endSession, publicOrigin, type CurrentSession } from "./http";
 
 export const API_CSRF_HEADER = "X-Requested-With";
 export const API_CSRF_VALUE = "memory-editor";
@@ -85,6 +94,62 @@ export function importSummary(r: ImportReport): string {
     .join("、");
 }
 
+const isMode = (v: unknown): v is MemoryMode => typeof v === "string" && (MEMORY_MODES as readonly string[]).includes(v);
+
+async function preferencesBody(env: Env, userId: string, prefs?: Preferences): Promise<Record<string, unknown>> {
+  const p = prefs ?? (await getPreferences(env.DB, userId));
+  const scopes = (await new MemoryStore(env.DB, userId).listScopes()).map((x) => x.scope).filter((x) => x !== GLOBAL_SCOPE);
+  const overrides = Object.entries(p.scopeOverrides)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([scope, mode]) => ({ scope, mode }));
+  return { mode: p.mode, overrides, scopes: [...new Set([...scopes, ...overrides.map((o) => o.scope)])].sort(), updatedAt: p.updatedAt };
+}
+
+/** PUT /api/preferences: the same rules as the MCP tool set_preferences and /settings. */
+async function putPreferences(request: Request, env: Env, s: CurrentSession): Promise<Response> {
+  const body = await readJson(request);
+  if (!body) return fail(400, "bad_request", "請求格式不正確 (需要 JSON)。");
+  const hasScope = body.scope !== undefined;
+  if (body.mode === undefined && !hasScope) return fail(400, "bad_request", "需要 mode, 或 scope 加上 scopeMode / remove。");
+  if (body.mode !== undefined && !isMode(body.mode)) return fail(422, "invalid", `模式不正確: 必須是 ${MEMORY_MODES.join(" / ")}。`);
+  const update: { mode?: MemoryMode; scopeOverrides?: Record<string, MemoryMode | null> } = {};
+  if (isMode(body.mode)) update.mode = body.mode;
+  if (hasScope) {
+    let scope: string;
+    try {
+      scope = resolveScope(str(body.scope));
+    } catch (e) {
+      if (e instanceof StoreError) return fail(422, "invalid", "專案名稱 (scope) 不正確: 請用 git remote 的 repo 名稱, 例如 claude-memory-mcp。");
+      throw e;
+    }
+    if (scope === GLOBAL_SCOPE) return fail(422, "invalid", "global 不是專案; 請改用預設模式 (mode)。");
+    const remove = body.remove === true || body.scopeMode === "inherit";
+    if (!remove && !isMode(body.scopeMode)) return fail(422, "invalid", `專案模式不正確: scopeMode 必須是 ${MEMORY_MODES.join(" / ")}, 或用 remove: true 移除覆寫。`);
+    update.scopeOverrides = { [scope]: remove ? null : (body.scopeMode as MemoryMode) };
+  }
+  return json(await preferencesBody(env, s.user.id, await setPreferences(env.DB, s.user.id, update)));
+}
+
+/** GET /api/me: basic account info. Never password hashes, session ids or provider tokens. */
+async function getMe(env: Env, s: CurrentSession): Promise<Response> {
+  const ids = await listIdentities(env.DB, s.user.id);
+  const scopes = await new MemoryStore(env.DB, s.user.id).listScopes();
+  const projects: Record<string, number> = {};
+  let global = 0;
+  for (const x of scopes) {
+    if (x.scope === GLOBAL_SCOPE) global = x.count;
+    else projects[x.scope] = x.count;
+  }
+  return json({
+    displayName: s.user.display_name ?? s.user.email ?? "",
+    email: s.user.email,
+    role: s.user.role,
+    providers: [...new Set(ids.map((i) => i.provider))],
+    createdAt: s.user.created_at,
+    counts: { global, projects, total: scopes.reduce((a, x) => a + x.count, 0) },
+  });
+}
+
 export async function handleApi(request: Request, env: Env, path: string, method: string): Promise<Response> {
   const s = await currentSession(request, env);
   if (!s) return fail(401, "unauthorized", "登入已過期, 請重新整理頁面後登入。");
@@ -94,6 +159,19 @@ export async function handleApi(request: Request, env: Env, path: string, method
   }
   const fs = new MemoryFs(env.DB, s.user.id);
   const q = new URL(request.url).searchParams;
+
+  if (path === "/api/me") return method === "GET" ? getMe(env, s) : fail(405, "method_not_allowed", "Method Not Allowed");
+  if (path === "/api/preferences") {
+    if (method === "GET") return json(await preferencesBody(env, s.user.id));
+    if (method === "PUT") return putPreferences(request, env, s);
+    return fail(405, "method_not_allowed", "Method Not Allowed");
+  }
+  if (path === "/api/logout") {
+    if (method !== "POST") return fail(405, "method_not_allowed", "Method Not Allowed");
+    const h = apiHeaders({ "Content-Type": "application/json; charset=utf-8" });
+    await endSession(request, env, h);
+    return new Response(JSON.stringify({ ok: true, location: "/login" }), { headers: h });
+  }
 
   try {
     if (path === "/api/export.zip" && method === "GET") {
@@ -131,6 +209,8 @@ export async function handleApi(request: Request, env: Env, path: string, method
             }),
           });
         }
+        case "info":
+          return json(await fs.info(p));
         case "versions":
           return json(await fs.listVersions(p));
         case "version": {

@@ -8,7 +8,8 @@
 //                                            the main bundle is minified; files over the Workers
 //                                            per-asset limit are split into parts that the
 //                                            Worker concatenates (src/web/edit.ts).
-//   public/edit/static/ext/                  our built-in web extension (memory:/ file system)
+//   public/edit/static/ext/                  our built-in web extension (memory:/ file system,
+//                                            sidebar views, status bar; media/ = icons)
 //   public/edit/static/boot.js               workbench bootstrap
 //
 // Runs automatically before `wrangler dev` / `wrangler deploy` (wrangler.jsonc "build"),
@@ -126,6 +127,7 @@ for (const f of walk(vsDir)) {
 const extDir = join(STATIC, "ext");
 mkdirSync(join(extDir, "dist"), { recursive: true });
 cpSync(join(EDITOR, "extension", "package.json"), join(extDir, "package.json"));
+cpSync(join(EDITOR, "extension", "media"), join(extDir, "media"), { recursive: true }); // view container icon
 await esbuild.build({
   entryPoints: [join(EDITOR, "extension", "src", "extension.ts")],
   outfile: join(extDir, "dist", "extension.js"),

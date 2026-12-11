@@ -72,8 +72,9 @@ export function editConfig(request: Request, s: CurrentSession): Record<string, 
         "files.insertFinalNewline": true,
         "[markdown]": { "editor.wordWrap": "on", "editor.quickSuggestions": { comments: "off", strings: "off", other: "off" } },
       },
-      windowIndicator: { label: `$(account) ${who}`, tooltip: `Claude 記憶: ${who}` },
-      homeIndicator: { href: "/settings", icon: "settings-gear", title: "設定 (/settings)" },
+      // Bottom-left entry: opens our sidebar. The account itself is a status bar item of the
+      // extension (right side), so it is not repeated here. (homeIndicator is unused by 1.149.)
+      windowIndicator: { label: "$(book) Claude 記憶", tooltip: `Claude 記憶 (${who}): 開啟側邊欄`, command: "workbench.view.extension.claude-memory" },
     },
   };
 }

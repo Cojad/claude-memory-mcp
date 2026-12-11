@@ -118,6 +118,20 @@ export interface WriteOutcome {
   content: string;
 }
 
+export interface MemoryInfo {
+  path: string;
+  scope: string;
+  name: string;
+  type: string;
+  description: string;
+  /** frontmatter `modified` */
+  modified: string | null;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+  related: { name: string; path: string | null }[];
+}
+
 export interface ImportReport {
   results: { path: string; status: "created" | "updated" | "unchanged" | "skipped" | "conflict" | "invalid"; message?: string; errors?: ValidationError[] }[];
   counts: Record<string, number>;
@@ -260,6 +274,44 @@ export class MemoryFs {
     const f = await this.liveFile(n.path);
     if (!f) throw new FsError("not_found", `找不到檔案 ${n.path}`);
     return { content: f.content, version: f.version, mtime: ms(f.updated_at), readonly: n.kind === "index" };
+  }
+
+  /**
+   * Parsed metadata of a memory file for the editor's "current file" view. Related
+   * memories are resolved like [[links]]: same scope first, then global (path null when
+   * neither exists).
+   */
+  async info(path: string): Promise<MemoryInfo> {
+    const n = requireNode(path, true);
+    if (n.kind === "index") throw new FsError("readonly", INDEX_READONLY);
+    if (n.kind !== "memory") throw new FsError("is_directory", `${normalizeFsPath(path) || "/"} 是資料夾`);
+    const f = await this.liveFile(n.path);
+    if (!f) throw new FsError("not_found", `找不到檔案 ${n.path}`);
+    const m = this.parseStored(f, n.name);
+    const related: MemoryInfo["related"] = [];
+    for (const r of m.related) {
+      let found: string | null = null;
+      for (const scope of n.scope === GLOBAL_SCOPE ? [GLOBAL_SCOPE] : [n.scope, GLOBAL_SCOPE]) {
+        const p = `${scopeDir(scope)}/${r}.md`;
+        if (await this.liveFile(p)) {
+          found = p;
+          break;
+        }
+      }
+      related.push({ name: r, path: found });
+    }
+    return {
+      path: n.path,
+      scope: n.scope,
+      name: m.name,
+      type: m.type,
+      description: m.description,
+      modified: m.modified ?? null,
+      createdAt: f.created_at,
+      updatedAt: f.updated_at,
+      version: f.version,
+      related,
+    };
   }
 
   // ------------------------------------------------------------------ write

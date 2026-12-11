@@ -22,7 +22,7 @@ Claude Code      │ /authorize /token       OAuth 授權伺服器 (workers-oaut
 - **以檔案為準**: D1 的 `files` 表存記憶檔的完整內容; `memory_index` 與 `memory_fts` 是從檔案解析出的衍生資料 (`MemoryStore.rebuildDerived()` 可重建)。MCP 的 `remember` 與編輯器存檔走同一條寫入路徑: normalize → validate (含秘密偵測) → serialize → 一個 D1 batch 寫入檔案、舊版本、索引與 FTS → 重新產生該 scope 的 `MEMORY.md`。
 - **MCP**: 用 `agents` 的 `createMcpHandler` (stateless, MCP SDK v2), 每個請求依 `ctx.props.userId` 建一個 `McpServer`; 不用 Durable Object (`McpAgent` 已 deprecated)。server instructions 每次連線依使用者產生 (分工模式 + `global/MEMORY.md`)。
 - **認證**: `workers-oauth-provider` 處理 MCP client 的 OAuth (DCR、Client ID Metadata Document、PKCE、refresh token 輪替); `/authorize` 導到我們自己的登入頁, 登入後 `completeAuthorization({ props: { userId } })`。網頁用 HMAC 簽章 cookie + D1 `web_sessions` (可撤銷), POST 表單有 CSRF token, 檔案 API 要求 `X-Requested-With: memory-editor` 與同源。
-- **線上編輯器**: `scripts/build-edit.mjs` 從 npm 套件 `code-oss` 取出 Code-OSS web 工作台到 `public/` (gitignored), 主程式壓縮後切成兩段 (Workers 單檔上限 25 MiB), 由 Worker 串流接回。`editor/extension/` 是內建的 web extension, 註冊 `memory:/` FileSystemProvider 對接 `/api/fs/*`。
+- **線上編輯器**: `scripts/build-edit.mjs` 從 npm 套件 `code-oss` 取出 Code-OSS web 工作台到 `public/` (gitignored), 主程式壓縮後切成兩段 (Workers 單檔上限 25 MiB), 由 Worker 串流接回。`editor/extension/` 是內建的 web extension, 註冊 `memory:/` FileSystemProvider 對接 `/api/fs/*`; 側邊欄 (TreeView) 與狀態列在 `views.ts`, 用 `/api/me`、`/api/preferences`、`/api/logout`。webview 在這個部署無法使用 (每個 webview 需要獨立 origin), UI 只用原生元件。
 
 ### 技術選型
 
