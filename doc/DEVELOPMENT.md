@@ -57,6 +57,7 @@ migration 在部署前套用, 所以每個 migration 都必須和目前線上的
 | `src/mcp/` | MCP 工具與 prompt (`server.ts`)、工具說明 (`descriptions.ts`)、模式說明與 instructions (`guidance.ts`) |
 | `src/web/` | 網頁路由與頁面、檔案 API、`/edit`、`/settings`、GitHub/Google 登入、cookie/CSRF、密碼雜湊 |
 | `editor/` | 編輯器啟動腳本、內建擴充 (`extension/`)、Code-OSS 授權檔 (`licenses/`) |
+| `assets/` | logo (`logo.svg` 原始檔、`logo-120.png`); `src/web/logo.ts` 是同一份 SVG 的複本 (由 `/favicon.svg` 提供, 單元測試確保一致) |
 | `migrations/` | D1 migration |
 | `plugin/cojad-cloud-memory/` | 自動載入 plugin; marketplace 清單在 `.claude-plugin/marketplace.json` |
 | `scripts/build-edit.mjs` | 產生編輯器靜態檔到 `public/` |

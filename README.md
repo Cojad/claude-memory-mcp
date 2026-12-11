@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="Cojad Cloud Memory logo" width="120" height="120"></p>
+
 # Cojad Cloud Memory
 
 讓 **Claude Code 雲端環境**、本機 Claude Code CLI 與 claude.ai 聊天共用同一份「Claude 記憶」的遠端 MCP server。可以自架在自己的 Cloudflare 帳號上。

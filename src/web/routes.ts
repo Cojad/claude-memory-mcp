@@ -13,6 +13,7 @@
  *   /api/me, /api/preferences, /api/logout    account / mode / sign-out for the editor (src/web/api.ts)
  *   /health, /assets/style.css
  */
+import { LOGO_SVG } from "./logo";
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env";
 import {
@@ -130,6 +131,7 @@ function loginPage(o: { csrf: string; next: string; error?: string; email?: stri
   const gh = isConfigured(o.env, "github");
   const gg = isConfigured(o.env, "google");
   return html`
+<img class="brandlogo" src="/favicon.svg" alt="" width="64" height="64">
 <h1>登入 Claude 記憶</h1>
 ${o.mcp ? html`<p class="muted">登入後, 會再請你確認是否允許應用程式存取你的記憶。</p>` : ""}
 <div class="card">
@@ -632,6 +634,10 @@ export async function handleWeb(request: Request, env: Env): Promise<Response> {
   const m = request.method;
 
   if (path === "/health" && m === "GET") return Response.json({ ok: true });
+  if ((path === "/favicon.svg" || path === "/assets/logo.svg") && m === "GET") {
+    return new Response(LOGO_SVG, { headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff" } });
+  }
+  if (path === "/favicon.ico" && m === "GET") return Response.redirect(new URL("/favicon.svg", request.url).toString(), 301);
   if (path === "/assets/style.css" && m === "GET") {
     return new Response(CSS, { headers: { "Content-Type": "text/css; charset=utf-8", "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" } });
   }

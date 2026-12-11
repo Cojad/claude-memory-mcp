@@ -88,7 +88,7 @@ export function editPage(request: Request, s: CurrentSession): Response {
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no">
 <meta name="robots" content="noindex">
 <title>記憶編輯器 · Claude 記憶</title>
-<link rel="icon" href="${VSCODE_BASE}/favicon.ico" type="image/x-icon">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${VSCODE_BASE}/out/vs/workbench/workbench.web.main.internal.css">
 <meta id="memory-edit-config" data-settings="${esc(cfg)}">
 </head>

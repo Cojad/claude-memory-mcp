@@ -56,6 +56,8 @@ nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:
 nav form button{margin:0;padding:.35rem .8rem;width:auto}
 nav.top{justify-content:flex-start;gap:1.1rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:.6rem}
 nav.top a{text-decoration:none;font-weight:600;color:var(--muted)}
+nav.top .logo{display:block;border-radius:6px}
+.brandlogo{display:block;margin:0 auto .8rem;border-radius:14px}
 nav.top a[aria-current=page]{color:var(--fg)}
 nav.top form{margin-left:auto}
 select,input[type=file]{width:100%;padding:.55rem .6rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
@@ -91,6 +93,7 @@ export function page(title: string, body: Raw, opts: { wide?: boolean } = {}): s
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)} · Claude 記憶</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
 <body>
@@ -105,7 +108,7 @@ ${body.html}
 export function appNav(csrf: string, current: "edit" | "settings" | "account"): Raw {
   const link = (href: string, key: typeof current, label: string) =>
     html`<a href="${href}"${current === key ? raw(' aria-current="page"') : ""}>${label}</a>`;
-  return html`<nav class="top">${link("/edit", "edit", "線上編輯")}${link("/settings", "settings", "設定")}${link("/account", "account", "帳號")}
+  return html`<nav class="top"><img class="logo" src="/favicon.svg" alt="" width="28" height="28">${link("/edit", "edit", "線上編輯")}${link("/settings", "settings", "設定")}${link("/account", "account", "帳號")}
 <form method="post" action="/logout">${csrfField(csrf)}<button type="submit" class="alt">登出</button></form></nav>`;
 }
 
