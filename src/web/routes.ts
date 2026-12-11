@@ -11,9 +11,11 @@
  *   /settings, /settings/import       memory mode, per-scope overrides, zip export / import (src/web/settings.ts)
  *   /api/fs/*, /api/export.zip, /api/import   file API of the editor (src/web/api.ts)
  *   /api/me, /api/preferences, /api/logout    account / mode / sign-out for the editor (src/web/api.ts)
- *   /health, /assets/style.css
+ *   /health, /assets/style.css, /favicon.svg
+ *   /tos (terms + privacy, public), /privacy and /terms redirect to its sections
  */
 import { LOGO_SVG } from "./logo";
+import { legalPage } from "./legal";
 import { AuthorizationError, CimdFetchError, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 import type { Env } from "../env";
 import {
@@ -150,7 +152,8 @@ ${o.mcp ? html`<p class="muted">登入後, 會再請你確認是否允許應用�
   ${gg ? html`<a class="btn alt" href="/auth/google/start${q}">使用 Google 登入</a>` : ""}
 </div>
 <p class="muted">還沒有帳號? 需要管理員給的邀請碼: <a href="/signup${q}">用邀請碼註冊</a>。<br>
-忘記密碼: 用已綁定的 GitHub / Google 登入後, 在帳號頁重設密碼。</p>`;
+忘記密碼: 用已綁定的 GitHub / Google 登入後, 在帳號頁重設密碼。</p>
+<p class="muted"><a href="/tos#terms">服務條款</a> · <a href="/tos#privacy">隱私權政策</a></p>`;
 }
 
 function signupPage(o: { csrf: string; next: string; error?: string; pending: PendingSignup | null; email?: string }): Raw {
@@ -657,6 +660,8 @@ const API_PATHS = new Set(["/api/export.zip", "/api/import", "/api/me", "/api/pr
 
 async function route(request: Request, env: Env, path: string, m: string): Promise<Response> {
   {
+    if (path === "/tos" && (m === "GET" || m === "HEAD")) return htmlResponse(request, "服務條款與隱私權政策", legalPage(), { index: true });
+    if ((path === "/privacy" || path === "/terms") && m === "GET") return redirect(path === "/privacy" ? "/tos#privacy" : "/tos#terms", new Headers(), 301);
     if (path === "/" && m === "GET") return redirect((await currentSession(request, env)) ? "/edit" : "/login");
     if (path === "/edit" || path === "/edit/") {
       if (m !== "GET" && m !== "HEAD") return notAllowed();

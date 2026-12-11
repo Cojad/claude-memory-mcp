@@ -47,9 +47,9 @@ export function isHttps(request: Request): boolean {
   return new URL(request.url).protocol === "https:";
 }
 
-export function htmlResponse(request: Request, title: string, body: Raw, opts: { status?: number; headers?: Headers; wide?: boolean } = {}): Response {
+export function htmlResponse(request: Request, title: string, body: Raw, opts: { status?: number; headers?: Headers; wide?: boolean; index?: boolean } = {}): Response {
   const h = securityHeaders(opts.headers ?? new Headers(), isHttps(request));
-  return new Response(page(title, body, { wide: opts.wide }), { status: opts.status ?? 200, headers: h });
+  return new Response(page(title, body, { wide: opts.wide, index: opts.index }), { status: opts.status ?? 200, headers: h });
 }
 
 export function redirect(location: string, headers: Headers = new Headers(), status = 302): Response {

@@ -35,6 +35,8 @@ main{max-width:30rem;margin:0 auto;padding:2rem 1rem 3rem}
 main.wide{max-width:46rem}
 h1{font-size:1.4rem;margin:0 0 1rem}
 h2{font-size:1.1rem;margin:1.5rem 0 .5rem}
+h1 small{font-size:.6em;font-weight:500;color:var(--muted)}
+.card li{margin:.3rem 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1.25rem;margin:0 0 1rem}
 label{display:block;font-weight:600;margin:.75rem 0 .25rem}
 input[type=email],input[type=password],input[type=text]{width:100%;padding:.65rem .75rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
@@ -85,14 +87,13 @@ export function securityHeaders(h: Headers, https: boolean): Headers {
   return h;
 }
 
-export function page(title: string, body: Raw, opts: { wide?: boolean } = {}): string {
+export function page(title: string, body: Raw, opts: { wide?: boolean; index?: boolean } = {}): string {
   return `<!doctype html>
 <html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>${esc(title)} · Claude 記憶</title>
+${opts.index ? "" : raw('<meta name="robots" content="noindex">\n')}<title>${esc(title)} · Claude 記憶</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
